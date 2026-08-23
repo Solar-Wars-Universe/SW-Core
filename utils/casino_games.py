@@ -1,3 +1,8 @@
+# Copyright (c) 2026 f4rsantos. All rights reserved.
+# Unauthorized copying, modification, or distribution of this file,
+# via any medium, is strictly prohibited without explicit written
+# permission from the copyright holder. Contact: f4rsantos@gmail.com
+
 import random
 
 PIRATE_LOSS_MESSAGES = [
@@ -191,10 +196,10 @@ def roulette_animation_frames(final_pocket: int, num_frames: int = 5) -> list[li
     return frames
 
 
-CHICKEN_MAX_STEPS = 8
+CHICKEN_MAX_STEPS = 6
 
 CHICKEN_BASE_SURVIVAL_PROB = [
-    0.85, 0.80, 0.75, 0.68, 0.60, 0.52, 0.44, 0.35,
+    0.85, 0.80, 0.75, 0.68, 0.60, 0.52,
 ]
 
 
