@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+database/*
+!database/db_manager.py
+!database/cache_manager.py
+!database/static_cache.py
