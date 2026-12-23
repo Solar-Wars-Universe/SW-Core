@@ -99,6 +99,36 @@ async def call_transfer_vehicle(from_fleet_id: int, to_fleet_id: int, vehicle_id
     )
 
 
+async def set_merge_target(fleet_id: int, target_fleet_id: int) -> None:
+    await db.execute("UPDATE fleets SET merge_into_fleet_id = $2 WHERE id = $1", fleet_id, target_fleet_id)
+
+
+async def relocate_empty_fleet(fleet_id: int, destination_id: int) -> bool:
+    row = await db.fetchrow("""
+        UPDATE fleets f SET position = $2
+        WHERE f.id = $1 AND f.moving_to IS NULL AND COALESCE(f.infantry_count, 0) = 0
+          AND f.status_id IN (SELECT id FROM fleet_status WHERE LOWER(name) IN ('idle', 'defence', 'patrol'))
+          AND NOT EXISTS (SELECT 1 FROM fleet_vehicles fv WHERE fv.fleet_id = f.id AND fv.amount > 0)
+          AND NOT EXISTS (SELECT 1 FROM vehicle_construction vc WHERE vc.fleet_id = f.id)
+          AND NOT EXISTS (SELECT 1 FROM military_recruitment mr WHERE mr.fleet_id = f.id AND mr.status = 'training')
+        RETURNING f.id
+    """, fleet_id, destination_id)
+    return row is not None
+
+
+async def get_refit_candidates(faction_id: int, vehicle_id: int) -> list:
+    return await db.fetch("""
+        SELECT f.id, f.name, f.faction_fleet_number, f.position, f.moving_to,
+               fs.name AS status_name, w.name AS world_name, fv.amount
+        FROM fleet_vehicles fv
+        JOIN fleets f ON fv.fleet_id = f.id
+        JOIN fleet_status fs ON f.status_id = fs.id
+        JOIN worlds w ON f.position = w.id
+        WHERE f.faction_id = $1 AND fv.vehicle_id = $2 AND fv.amount > 0
+        ORDER BY f.faction_fleet_number
+    """, faction_id, vehicle_id)
+
+
 async def get_fleet_by_identifier_row(fleet_identifier: str, faction_id: int) -> Optional[Fleet]:
     row = await db.fetchrow("""
         SELECT f.id, f.name, f.faction_fleet_number, f.health, f.total_cs,

@@ -55,6 +55,53 @@ async def complete_fleet_arrival(fleet_id: int) -> None:
     )
 
 
+async def merge_arrived_convoy(fleet_id: int) -> bool:
+    async with db.get_connection() as conn:
+        async with conn.transaction():
+            target_id = await conn.fetchval(
+                """
+                SELECT t.id FROM fleets c
+                JOIN fleets t ON t.id = c.merge_into_fleet_id
+                JOIN fleet_status s ON s.id = t.status_id
+                WHERE c.id = $1 AND c.moving_to IS NULL AND t.moving_to IS NULL
+                  AND t.position = c.position
+                  AND LOWER(s.name) NOT IN ('debris', 'in combat', 'mothballed')
+                  AND NOT EXISTS (SELECT 1 FROM vehicle_construction vc WHERE vc.fleet_id = c.id)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM military_recruitment mr WHERE mr.fleet_id = c.id AND mr.status = 'training'
+                  )
+                FOR UPDATE OF c, t
+                """,
+                fleet_id
+            )
+            if target_id is None:
+                await conn.execute(
+                    "UPDATE fleets SET merge_into_fleet_id = NULL WHERE id = $1 AND moving_to IS NULL", fleet_id
+                )
+                return False
+            await conn.execute(
+                """
+                INSERT INTO fleet_vehicles (fleet_id, vehicle_id, amount)
+                SELECT $2, vehicle_id, amount FROM fleet_vehicles WHERE fleet_id = $1
+                ON CONFLICT (fleet_id, vehicle_id)
+                DO UPDATE SET amount = fleet_vehicles.amount + EXCLUDED.amount
+                """,
+                fleet_id, target_id
+            )
+            await conn.execute(
+                """
+                UPDATE fleets SET infantry_count = infantry_count
+                    + (SELECT infantry_count FROM fleets WHERE id = $1)
+                WHERE id = $2
+                """,
+                fleet_id, target_id
+            )
+            await conn.execute("DELETE FROM fleet_vehicles WHERE fleet_id = $1", fleet_id)
+            await conn.execute("DELETE FROM fleets WHERE id = $1", fleet_id)
+            await recalc_fleet_cs(conn, target_id)
+            return True
+
+
 async def add_fleet_vehicles(conn, fleet_id: int, vehicle_id: int, quantity: int) -> None:
     await conn.execute(
         """

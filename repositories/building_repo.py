@@ -4,6 +4,7 @@
 # permission from the copyright holder. Contact: f4rsantos@gmail.com
 
 import json
+from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
 from database.db_manager import db
@@ -98,11 +99,7 @@ async def get_faction_building_ids_at_level(faction_id: int, level: int) -> set:
 
 
 async def get_levelable_building_ids() -> set:
-    rows = await db.fetch("""
-        SELECT building_id FROM buildings_generators
-        UNION
-        SELECT building_id FROM buildings_storages
-    """)
+    rows = await db.fetch("SELECT id AS building_id FROM buildings")
     return {r["building_id"] for r in rows}
 
 
@@ -274,25 +271,32 @@ async def get_faction_building_stats(faction_id: int) -> FactionBuildingStats:
     by_resource_weighted: Dict[str, int] = {}
     by_type: Dict[str, int] = {}
     by_type_weighted: Dict[str, int] = {}
+    exact_total_weighted = Decimal(0)
+    exact_by_resource: Dict[str, Decimal] = {}
+    exact_by_type: Dict[str, Decimal] = {}
 
     for row in rows:
         unweighted = int(row["unweighted"] or 0)
-        weighted = round(row["weighted"] or 0)
+        exact = Decimal(str(row["weighted"] or 0))
+        weighted = round(exact)
         actual = int(row["actual"] or 0)
 
         total_unweighted += unweighted
         total_weighted += weighted
         total_actual += actual
+        exact_total_weighted += exact
 
         building_type = row["building_type"]
         by_type[building_type] = by_type.get(building_type, 0) + unweighted
         by_type_weighted[building_type] = by_type_weighted.get(building_type, 0) + weighted
+        exact_by_type[building_type] = exact_by_type.get(building_type, Decimal(0)) + exact
 
         resource_name = row["resource_name"]
         if resource_name:
             base_resource = resource_name.replace("U-", "")
             by_resource[base_resource] = by_resource.get(base_resource, 0) + unweighted
             by_resource_weighted[base_resource] = by_resource_weighted.get(base_resource, 0) + weighted
+            exact_by_resource[base_resource] = exact_by_resource.get(base_resource, Decimal(0)) + exact
 
     return FactionBuildingStats(
         total_unweighted=total_unweighted,
@@ -302,6 +306,9 @@ async def get_faction_building_stats(faction_id: int) -> FactionBuildingStats:
         by_resource_weighted=by_resource_weighted,
         by_type=by_type,
         by_type_weighted=by_type_weighted,
+        exact_total_weighted=exact_total_weighted,
+        exact_by_resource=exact_by_resource,
+        exact_by_type=exact_by_type,
     )
 
 

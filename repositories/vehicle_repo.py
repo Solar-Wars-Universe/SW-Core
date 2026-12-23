@@ -137,7 +137,7 @@ async def list_vehicles(faction_id: int, type_id: Optional[int] = None) -> list:
         args.append(type_id)
     query += """
         GROUP BY v.id, v.name, v.designation, v.faction_vehicle_number, vt.name, v.vehicle_data
-        ORDER BY v.id
+        ORDER BY v.faction_vehicle_number
     """
     rows = await db.fetch(query, *args)
     return [dict(r) for r in rows]

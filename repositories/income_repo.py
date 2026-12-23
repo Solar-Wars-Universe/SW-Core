@@ -220,6 +220,11 @@ async def fetch_faction_population_limit(faction_id: int) -> Optional[int]:
     return result['population_limit'] if result and result['population_limit'] is not None else None
 
 
+async def fetch_world_population_limits(faction_id: int) -> Dict[int, int]:
+    from repositories.faction_repo import get_world_population_limits
+    return await get_world_population_limits(faction_id)
+
+
 async def fetch_total_army(faction_id: int) -> int:
     result = await db.fetchrow("""
         SELECT COALESCE(SUM(lt.amount), 0) as total_army

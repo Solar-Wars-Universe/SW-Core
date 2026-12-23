@@ -7,6 +7,7 @@ from typing import Optional
 from dtos.building import Building
 from repositories import building_repo
 from services import spend_service
+from utils.economy_errors import economy_error
 from services.building_efficiency_service import (
     get_faction_building_count_unweighted,
     get_faction_building_count_actual,
@@ -210,7 +211,7 @@ async def buy_building(faction_id: int, world_id: int, building_id: int, amount:
     try:
         await building_repo.buy_building(faction_id, world_id, building_id, amount, level, total_costs)
     except Exception as e:
-        raise ValueError(str(e)) from e
+        raise economy_error(e, total_costs) from e
     await spend_service.record_spend(faction_id, total_costs, spend_service.SPEND)
     return {'building_name': building.name, 'costs': total_costs}
 

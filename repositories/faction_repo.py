@@ -78,6 +78,40 @@ async def update_faction_population_limit(faction_id: int, population_limit: Opt
     )
 
 
+async def set_world_population_limit(faction_id: int, world_id: int, population_limit: Optional[int]) -> None:
+    if population_limit is None:
+        await db.execute(
+            "DELETE FROM faction_world_population_limits WHERE faction_id = $1 AND world_id = $2",
+            faction_id, world_id,
+        )
+        return
+    await db.execute(
+        """
+        INSERT INTO faction_world_population_limits (faction_id, world_id, population_limit)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (faction_id, world_id) DO UPDATE SET population_limit = EXCLUDED.population_limit
+        """,
+        faction_id, world_id, population_limit,
+    )
+
+
+async def get_world_population_limits(faction_id: int) -> dict:
+    rows = await db.fetch(
+        "SELECT world_id, population_limit FROM faction_world_population_limits WHERE faction_id = $1",
+        faction_id,
+    )
+    return {r['world_id']: r['population_limit'] for r in rows}
+
+
+async def set_hibernated(faction_id: int, hibernated: bool) -> None:
+    await db.execute("UPDATE factions SET hibernated = $2 WHERE id = $1", faction_id, hibernated)
+
+
+async def list_hibernated_factions() -> List[Faction]:
+    rows = await db.fetch("SELECT * FROM factions WHERE hibernated ORDER BY name ASC")
+    return Faction.from_rows(rows)
+
+
 async def update_faction_details(set_clause: str, values: list) -> Optional[Faction]:
     row = await db.fetchrow(f"UPDATE factions SET {set_clause} RETURNING *", *values)
     return Faction.from_row(row) if row else None

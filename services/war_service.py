@@ -6,6 +6,7 @@
 import asyncpg
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 from repositories import war_repo
 
@@ -73,7 +74,9 @@ async def end_war(war_id: int, faction_id: int, winning_sides: list[str], losing
             spirit_type = spirit_types['recovering']
         else:
             continue
-        scaled_value = spirit_type['fixed_value'] * ramp
+        scaled_value = Decimal(str(spirit_type['fixed_value'])) * Decimal(str(ramp))
+        if scaled_value <= 0:
+            continue
         await war_repo.upsert_national_spirit_ended(p['faction_id'], spirit_type['id'], scaled_value)
 
     try:

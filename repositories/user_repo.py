@@ -36,6 +36,16 @@ async def set_user_ephemeral(user_id: int, value: bool) -> Optional[User]:
     return User.from_row(row) if row else None
 
 
+async def set_user_auto_transfer(user_id: int, value: bool) -> Optional[User]:
+    row = await db.fetchrow("UPDATE users SET auto_transfer = $2 WHERE id = $1 RETURNING *", user_id, value)
+    return User.from_row(row) if row else None
+
+
+async def set_user_auto_convoy(user_id: int, value: bool) -> Optional[User]:
+    row = await db.fetchrow("UPDATE users SET auto_convoy = $2 WHERE id = $1 RETURNING *", user_id, value)
+    return User.from_row(row) if row else None
+
+
 async def set_user_allegiance(user_id: int, value: Optional[str]) -> Optional[User]:
     row = await db.fetchrow(
         "UPDATE users SET allegiance = $2 WHERE id = $1 RETURNING *",

@@ -49,6 +49,7 @@ from repositories.income_repo import (
     fetch_level_10_building_count,
     fetch_debris_status_id,
     fetch_faction_population_limit,
+    fetch_world_population_limits,
     apply_fleet_damage,
     mark_fleets_as_debris,
     apply_income_cycle,
@@ -74,6 +75,7 @@ from services.income_calculator import (
     calculate_influence_income,
     calculate_population_growth,
     apply_faction_population_limit,
+    apply_world_population_limits,
     build_efficiency_cache,
     compute_world_production,
     plan_cs_withdrawals,
@@ -521,6 +523,9 @@ async def preview_income(faction_id: int, shared_cache: dict = None) -> Dict:
             pop_growth = min(pop_growth, max(0, pop_cap - info['population'] - allocated_infantry)) if pop_growth > 0 else max(pop_growth, -info['population'])
         preview['worlds'].setdefault(wid, {})
         preview['worlds'][wid]['population_growth'] = int(pop_growth)
+
+    world_population_limits = await fetch_world_population_limits(faction_id)
+    apply_world_population_limits(preview['worlds'], world_cs_info, world_population_limits)
 
     faction_population_limit = await fetch_faction_population_limit(faction_id)
     if faction_population_limit is not None:

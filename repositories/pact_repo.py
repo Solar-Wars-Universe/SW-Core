@@ -56,6 +56,28 @@ async def get_faction_pacts_led(faction_id: int) -> List[FactionPact]:
     return FactionPact.from_rows(rows)
 
 
+async def get_all_pacts() -> List[FactionPact]:
+    rows = await db.fetch("""
+        SELECT p.id, p.name, pt.name as pact_type, COALESCE(f.formal_name, f.name) as leader_name,
+               COUNT(pm.faction_id) as member_count
+        FROM pacts p JOIN pact_types pt ON p.pact_type_id = pt.id
+        JOIN factions f ON p.leader_id = f.id
+        LEFT JOIN pact_members pm ON p.id = pm.pact_id
+        GROUP BY p.id, p.name, pt.name, f.formal_name, f.name ORDER BY p.name
+    """)
+    return FactionPact.from_rows(rows)
+
+
+async def update_pact_leader(pact_id: int, leader_id: int, new_leader_id: int) -> bool:
+    row = await db.fetchrow("""
+        UPDATE pacts SET leader_id = $3
+        WHERE id = $1 AND leader_id = $2
+          AND EXISTS (SELECT 1 FROM pact_members WHERE pact_id = $1 AND faction_id = $3)
+        RETURNING id
+    """, pact_id, leader_id, new_leader_id)
+    return row is not None
+
+
 async def get_faction_pacts_member(faction_id: int) -> List[FactionPact]:
     rows = await db.fetch("""
         SELECT p.id, p.name, pt.name as pact_type, COALESCE(f.formal_name, f.name) as leader_name

@@ -55,6 +55,21 @@ async def get_faction_pacts(faction_id: int) -> dict:
     return {'led': led, 'member': member}
 
 
+async def get_all_pacts() -> list:
+    return await pact_repo.get_all_pacts()
+
+
+async def get_pact_member_faction_ids(pact_id: int) -> List[int]:
+    return await pact_repo.get_pact_member_faction_ids(pact_id)
+
+
+async def transfer_pact_leadership(pact_id: int, leader_id: int, new_leader_id: int) -> None:
+    if leader_id == new_leader_id:
+        raise ValueError("That faction already leads this pact.")
+    if not await pact_repo.update_pact_leader(pact_id, leader_id, new_leader_id):
+        raise ValueError("Leadership can only go from the current leader to an existing member of the pact.")
+
+
 async def get_all_pact_types() -> list:
     return await pact_repo.get_all_pact_types()
 
@@ -152,7 +167,7 @@ async def join_intelligence_sharing_pact(pact_id: int, faction_id: int, at_risk_
 
 async def join_pact(pact_id: int, faction_id: int, pact_data) -> dict:
     if pact_data.pact_type == INTELLIGENCE_SHARING_PACT_TYPE:
-        raise ValueError("Use /pact join-intelligence-sharing for this pact type. Joining may push other members' influence income negative and requires confirmation.")
+        raise ValueError("Joining an Intelligence Sharing pact may push other members' influence income negative and requires confirmation.")
     if await is_pact_member(pact_id, faction_id):
         raise ValueError("Faction is already a member of this pact.")
     total_hexes = await pact_repo.get_faction_total_hexes(pact_data.leader_id)

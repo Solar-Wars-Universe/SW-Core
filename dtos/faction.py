@@ -22,6 +22,7 @@ class Faction:
     is_company: bool
     is_pirate: bool
     population_limit: Optional[int]
+    hibernated: bool = False
 
     @classmethod
     def from_row(cls, row) -> "Faction":
@@ -42,6 +43,7 @@ class Faction:
             is_company=faction_type == 1,
             is_pirate=faction_type == 2,
             population_limit=row["population_limit"] if "population_limit" in row.keys() else None,
+            hibernated=bool(row["hibernated"]) if "hibernated" in row.keys() else False,
         )
 
     @classmethod
