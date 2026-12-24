@@ -268,7 +268,7 @@ async def has_active_extractors_upgrade(faction_id: int) -> bool:
     return bool(row and row['is_active'])
 
 
-async def charge_megaproject_maintenance(faction_id: int) -> list[dict]:
+async def charge_megaproject_maintenance(faction_id: int, disable_unpaid: bool = True) -> list[dict]:
     results = []
 
     projects = await megaproject_repo.get_faction_active_projects_by_type_code(faction_id, TERRAFORMER)
@@ -278,17 +278,19 @@ async def charge_megaproject_maintenance(faction_id: int) -> list[dict]:
         if not hex_count:
             continue
         maintenance = calculate_terraformer_maintenance(hex_count)
-        outcome = await _charge_or_disable(faction_id, None, project['id'], maintenance, world_id)
+        outcome = await _charge_or_disable(faction_id, None, project['id'], maintenance, world_id, disable_unpaid)
         results.append({'type_code': TERRAFORMER, 'project_id': project['id'], **outcome})
 
     return results
 
 
-async def _charge_or_disable(faction_id: int, world_id: Optional[int], project_id: int, costs: dict, deduct_world_id: Optional[int] = None) -> dict:
+async def _charge_or_disable(faction_id: int, world_id: Optional[int], project_id: int, costs: dict, deduct_world_id: Optional[int] = None, disable_unpaid: bool = True) -> dict:
     try:
         await deduct_resources(faction_id, deduct_world_id, costs)
         return {'charged': True, 'costs': costs, 'disabled': False}
     except ValueError:
+        if not disable_unpaid:
+            return {'charged': False, 'costs': costs, 'disabled': False}
         result = await megaproject_repo.set_active(project_id, False)
         return {'charged': False, 'costs': costs, 'disabled': result != "UPDATE 0"}
 

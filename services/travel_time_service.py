@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from repositories import travel_time_repo
 import services.orbital_config as config
+from services.national_spirit_service import get_time_factor
 
 
 @dataclass
@@ -147,6 +148,26 @@ async def calculate_travel_time(from_world: str, to_world: str, current_time: Op
     if hours <= 0.0167:
         return timedelta(0)
     return timedelta(hours=hours)
+
+
+async def calculate_faction_travel_time(
+    from_world: str, to_world: str, faction_id: Optional[int], current_time: Optional[datetime] = None
+) -> timedelta:
+    if current_time is None:
+        current_time = datetime.now(timezone.utc)
+    duration = await calculate_travel_time(from_world, to_world, current_time)
+    return duration * await get_time_factor(faction_id, 'travel_time', current_time)
+
+
+async def resolve_arrival(
+    from_world: str, to_world: str, moving_since: datetime,
+    arrival_time: Optional[datetime] = None, faction_id: Optional[int] = None,
+) -> datetime:
+    if arrival_time is not None:
+        return arrival_time
+    if moving_since.tzinfo is None:
+        moving_since = moving_since.replace(tzinfo=timezone.utc)
+    return moving_since + await calculate_faction_travel_time(from_world, to_world, faction_id, moving_since)
 
 
 async def format_travel_time(travel_time: timedelta) -> str:

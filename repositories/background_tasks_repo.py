@@ -48,7 +48,7 @@ async def complete_fleet_arrival(fleet_id: int) -> None:
     await db.execute(
         """
         UPDATE fleets
-        SET position = moving_to, moving_to = NULL, moving_since = NULL, status_id = 1
+        SET position = moving_to, moving_to = NULL, moving_since = NULL, arrival_time = NULL, status_id = 1
         WHERE id = $1 AND moving_to IS NOT NULL
         """,
         fleet_id

@@ -24,8 +24,8 @@ async def call_set_fleet_status(fleet_id: int, status_name: str):
     await db.execute("SELECT sp_set_fleet_status($1, $2)", fleet_id, status_name)
 
 
-async def call_move_fleet(fleet_id: int, destination_id: int, moved_since):
-    await db.execute("SELECT sp_move_fleet($1, $2, $3)", fleet_id, destination_id, moved_since)
+async def call_move_fleet(fleet_id: int, destination_id: int, moved_since, arrival_time):
+    await db.execute("SELECT sp_move_fleet($1, $2, $3, $4)", fleet_id, destination_id, moved_since, arrival_time)
 
 
 async def call_add_vehicle_to_fleet(fleet_id: int, vehicle_id: int, amount: int):
@@ -52,7 +52,7 @@ async def get_fleet_row(fleet_id: int) -> Optional[Fleet]:
         SELECT f.id, f.name, f.faction_id, f.faction_fleet_number,
                f.health, f.total_cs, f.status_id, f.infantry_count,
                fs.name as status_name, w.name as position_name, f.position,
-               w2.name as moving_to_name, f.moving_since, ft.name as type_name
+               w2.name as moving_to_name, f.moving_since, f.arrival_time, ft.name as type_name
         FROM fleets f
         JOIN fleet_status fs ON f.status_id = fs.id
         JOIN worlds w ON f.position = w.id
@@ -272,7 +272,7 @@ async def get_fleets(faction_id: Optional[int] = None, world_id: Optional[int] =
     rows = await db.fetch(
         f"""SELECT f.id, f.name, f.faction_fleet_number, fs.name as status,
                   w.name as position, f.position as position_id,
-                  w2.name as moving_to_name, f.moving_since,
+                  w2.name as moving_to_name, f.moving_since, f.arrival_time,
                   f.health, f.total_cs, f.faction_id,
                   ft.name as type_name,
                   COALESCE(NULLIF(fac.formal_name, ''), fac.name) as faction_name, fac.color as faction_color

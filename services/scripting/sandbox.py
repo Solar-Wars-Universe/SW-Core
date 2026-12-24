@@ -31,6 +31,7 @@ from services.fleet_service import (
 from services.vehicle_service import build_days
 from services.building_service import buy_building, get_building, get_building_by_name
 from services.transfer_service import upgrade_buildings
+from services.national_spirit_service import get_time_factor
 from services.recruit_service import create_recruitment, parse_irp_time
 from utils.faction_utils import get_faction_by_name
 
@@ -287,8 +288,11 @@ class FALSandbox:
         if self._dry_run:
             return f"[dry-run] MOVE FLEET {fleet_id} to {dest_world_name}"
 
-        from services.travel_time_service import calculate_travel_time
-        await move_fleet(fleet_id, dest_world_id, current_time)
+        from services.travel_time_service import calculate_faction_travel_time
+        travel_time = await calculate_faction_travel_time(
+            fleet.position_name, dest_world_name, self._faction_id, current_time
+        )
+        await move_fleet(fleet_id, dest_world_id, current_time, current_time + travel_time)
         return f"Fleet {fleet_id} moving to {dest_world_name}"
 
     async def do_rename_fleet(self, fleet_id: int, new_name: str) -> str:
@@ -352,7 +356,8 @@ class FALSandbox:
         else:
             shortfall_multiplier = 1
 
-        completion = current_time + timedelta(days=base_days * shortfall_multiplier)
+        time_factor = await get_time_factor(self._faction_id, 'build_time', current_time)
+        completion = current_time + timedelta(days=base_days * shortfall_multiplier * time_factor)
         costs_list = [{"name": c["name"], "amount": c["amount"]} for c in costs]
 
         if self._dry_run:

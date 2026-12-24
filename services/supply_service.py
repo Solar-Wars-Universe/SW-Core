@@ -11,6 +11,7 @@ from typing import Optional
 from database.static_cache import static_cache
 from repositories import treasury_repo
 from services import transfer_service
+from services.national_spirit_service import get_time_factor
 from services.travel_time_service import calculate_travel_time
 
 logger = logging.getLogger(__name__)
@@ -94,6 +95,7 @@ async def plan_supply(faction_id: int, world: dict, costs: dict) -> Optional[dic
         return None
 
     now = datetime.now(timezone.utc)
+    time_factor = await get_time_factor(faction_id, 'travel_time', now)
     candidates = []
     for world_id, stock in stocks.items():
         useful = {name: amount for name, amount in stock.items() if name in missing}
@@ -102,7 +104,7 @@ async def plan_supply(faction_id: int, world: dict, costs: dict) -> Optional[dic
             continue
         candidates.append({
             'world_id': world_id, 'world_name': source['name'], 'stock': useful,
-            'travel_time': await calculate_travel_time(source['name'], world['name'], now),
+            'travel_time': await calculate_travel_time(source['name'], world['name'], now) * time_factor,
         })
     candidates.sort(key=lambda c: (c['travel_time'], c['world_id']))
 

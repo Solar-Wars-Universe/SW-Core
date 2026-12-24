@@ -8,6 +8,7 @@ from typing import Optional
 
 from repositories import fleet_repo
 from services.fleet_service import refit_vehicle
+from services.national_spirit_service import get_time_factor
 from services.vehicle_service import build_days, compute_refit, get_vehicle_definition
 
 REFITTABLE_STATUSES = ('idle', 'defence', 'patrol')
@@ -36,9 +37,10 @@ async def plan_refit_all(faction_id: int, vehicle_id: int, old_costs: dict) -> O
         (ready if is_ready else busy).append(unit)
 
     vehicle_count = sum(u['amount'] for u in ready)
+    time_factor = await get_time_factor(faction_id, 'build_time')
     return {
         'faction_id': faction_id, 'vehicle_id': vehicle_id, 'old_costs': dict(old_costs),
-        'cost_deltas': cost_deltas, 'days': build_days(definition['length']) * 0.75 * ratio,
+        'cost_deltas': cost_deltas, 'days': build_days(definition['length']) * 0.75 * ratio * time_factor,
         'length': definition['length'], 'ready': ready, 'busy': busy, 'vehicle_count': vehicle_count,
         'charged': {d['name']: d['amount'] * vehicle_count for d in cost_deltas if d['amount'] > 0},
         'credited': {d['name']: -d['amount'] * vehicle_count for d in cost_deltas if d['amount'] < 0},

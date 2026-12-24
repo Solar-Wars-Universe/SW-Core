@@ -34,10 +34,10 @@ async def set_fleet_status(fleet_id: int, status_name: str):
         raise ValueError(str(e)) from e
 
 
-async def move_fleet(fleet_id: int, destination_id: int, moved_since, notify: bool = True):
+async def move_fleet(fleet_id: int, destination_id: int, moved_since, arrival_time, notify: bool = True):
     origin = await fleet_repo.get_fleet_row(fleet_id) if notify else None
     try:
-        await fleet_repo.call_move_fleet(fleet_id, destination_id, moved_since)
+        await fleet_repo.call_move_fleet(fleet_id, destination_id, moved_since, arrival_time)
     except asyncpg.exceptions.RaiseError as e:
         raise ValueError(str(e)) from e
 
@@ -178,7 +178,7 @@ async def relocate_empty_fleet(fleet_id: int, destination_id: int) -> bool:
 async def dispatch_convoy(from_unit, to_unit, vehicle_id: int, amount: int) -> dict:
     from datetime import datetime, timezone
     from services.event_queue import event_queue
-    from services.travel_time_service import calculate_travel_time
+    from services.travel_time_service import calculate_faction_travel_time
 
     if from_unit['status_name'].lower() not in MOVABLE_STATUSES:
         raise ValueError(f"The source unit cannot send vehicles while its status is {from_unit['status_name']}.")
@@ -187,7 +187,10 @@ async def dispatch_convoy(from_unit, to_unit, vehicle_id: int, amount: int) -> d
         raise ValueError(f"The destination unit cannot receive a convoy while its status is {to_unit['status_name']}.")
 
     now = datetime.now(timezone.utc)
-    travel_time = await calculate_travel_time(from_unit['world_name'], to_unit['world_name'], now)
+    travel_time = await calculate_faction_travel_time(
+        from_unit['world_name'], to_unit['world_name'], from_unit['faction_id'], now
+    )
+    arrival = now + travel_time
     target_name = to_unit['name'] or f"Unit #{to_unit['faction_fleet_number']}"
     convoy = await create_fleet(from_unit['faction_id'], f"Convoy to {target_name}", from_unit['position'])
     loaded = False
@@ -195,14 +198,13 @@ async def dispatch_convoy(from_unit, to_unit, vehicle_id: int, amount: int) -> d
         await transfer_vehicle(from_unit['id'], convoy['id'], vehicle_id, amount)
         loaded = True
         await fleet_repo.set_merge_target(convoy['id'], to_unit['id'])
-        await move_fleet(convoy['id'], to_unit['position'], now)
+        await move_fleet(convoy['id'], to_unit['position'], now, arrival)
     except Exception:
         if loaded:
             await transfer_vehicle(convoy['id'], from_unit['id'], vehicle_id, amount)
         await fleet_repo.delete_fleet(convoy['id'])
         raise
 
-    arrival = now + travel_time
     await event_queue.push(arrival, 'fleet_arrival', {'fleet_id': convoy['id'], 'to_world_id': to_unit['position']})
     return {'number': convoy['faction_fleet_number'], 'arrival_time': arrival}
 
