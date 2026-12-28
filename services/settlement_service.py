@@ -9,7 +9,7 @@ from typing import Optional
 
 from dtos.settlement import Settlement
 from repositories import map_repo, settlement_repo
-from services import building_site_service
+from services import building_site_service, light_price_service, spend_service
 from services.faction_service import get_faction_row_by_id
 
 MAX_LIGHT_BYTES = 2048
@@ -68,12 +68,24 @@ async def _require_land(faction_id: int, world_id: int) -> None:
         raise ValueError("You hold no land on this world.")
 
 
-async def set_lights(faction_id: int, world_id: int, lights: bytes) -> None:
-    if not decode_lights(lights):
-        await settlement_repo.clear_lights(faction_id, world_id)
-        return
-    await _require_land(faction_id, world_id)
-    await settlement_repo.save_lights(faction_id, world_id, lights)
+async def set_lights(faction_id: int, world_id: int, lights: bytes, expected_net: Optional[dict[str, int]] = None) -> None:
+    """
+    Charges the difference to what is saved now and keeps the new lights, or does neither.
+    expected_net is the price the player agreed to, refund taken off; a different one is refused, never charged.
+    """
+    levels = decode_lights(lights)
+    async with settlement_repo.changing_lights(faction_id, world_id) as (conn, territory, saved):
+        if territory <= 0:
+            raise ValueError("You hold no land on this world.")
+        costs, refunds = light_price_service.price_change(decode_lights(saved), levels)
+        net = {name: costs.get(name, 0) - refunds.get(name, 0) for name in costs.keys() | refunds.keys()}
+        net = {name: amount for name, amount in net.items() if amount != 0}
+        if expected_net is not None and net != {name: amount for name, amount in expected_net.items() if amount != 0}:
+            raise ValueError("Your lights were changed elsewhere meanwhile, so the price is different. Open them again.")
+        await settlement_repo.pay_from_world(conn, faction_id, world_id, net)
+        await settlement_repo.save_lights(conn, faction_id, world_id, lights if levels else None)
+    await spend_service.record_spend(faction_id, costs, spend_service.SPEND)
+    await spend_service.record_spend(faction_id, refunds, spend_service.REFUND)
 
 
 def clean_name(name: str) -> Optional[str]:
