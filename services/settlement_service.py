@@ -12,12 +12,14 @@ from dataclasses import dataclass, field
 from typing import Iterator, Optional
 
 from dtos.settlement import Settlement
-from repositories import map_repo, settlement_repo
+from repositories import city_name_repo, map_repo, settlement_repo
 from services import building_site_service, light_price_service, spend_service
 from services.faction_service import get_faction_row_by_id
 
 MAX_LIGHT_BYTES = 2048
-MAX_CAPITAL_NAME = 40
+MAX_NAME = 40
+MAX_CITY_NAMES = 100
+TOWN_LEVEL = 2
 MAX_GRID = 1000
 MAX_CELLS = MAX_GRID * MAX_GRID
 MAX_VARINT_SHIFT = 21
@@ -121,17 +123,49 @@ async def set_lights(faction_id: int, world_id: int, lights: bytes, expected_cos
             raise ValueError("Your lights were changed elsewhere meanwhile, so the price is different. Open them again.")
         await settlement_repo.pay_from_world(conn, faction_id, world_id, costs)
         await settlement_repo.save_lights(conn, faction_id, world_id, lights if wanted.levels or wanted.roads else None)
+        if await city_name_repo.is_ready(conn):
+            await city_name_repo.keep_only(conn, faction_id, world_id, _towns(wanted))
     await spend_service.record_spend(faction_id, costs, spend_service.SPEND)
 
 
 def clean_name(name: str) -> Optional[str]:
     """None when nothing was written."""
     cleaned = " ".join(name.split())
-    if len(cleaned) > MAX_CAPITAL_NAME:
-        raise ValueError(f"A capital's name can have {MAX_CAPITAL_NAME} characters at most.")
+    if len(cleaned) > MAX_NAME:
+        raise ValueError(f"A name can have {MAX_NAME} characters at most.")
     if not cleaned.isprintable():
         raise ValueError("That name holds characters that cannot be shown.")
     return cleaned or None
+
+
+def _towns(lights: Lights) -> list[tuple[int, int]]:
+    return [cell for cell, level in lights.levels.items() if level >= TOWN_LEVEL]
+
+
+async def set_city_name(
+    faction_id: int, world_id: int, cell: tuple[int, int], name: str, expected_costs: Optional[dict[str, int]] = None
+) -> None:
+    """Names a town or great city the nation lit, for a price each time; an empty name takes the old one away for nothing."""
+    cleaned = clean_name(name)
+    costs: dict[str, int] = {}
+    async with settlement_repo.changing_lights(faction_id, world_id) as (conn, territory, saved):
+        if territory <= 0:
+            raise ValueError("You hold no land on this world.")
+        level = decode_lights(saved).levels.get(cell, 0)
+        if level < TOWN_LEVEL:
+            raise ValueError("Only towns and great cities can be named.")
+        names = await city_name_repo.get_names(conn, faction_id, world_id)
+        if names.get(cell) == cleaned:
+            return
+        if cleaned:
+            if cell not in names and len(names) >= MAX_CITY_NAMES:
+                raise ValueError(f"You can name {MAX_CITY_NAMES} places on one world at most.")
+            costs = light_price_service.NAME_PRICES[level]
+        if expected_costs is not None and costs != {resource: amount for resource, amount in expected_costs.items() if amount != 0}:
+            raise ValueError("The price has changed. Open the place again.")
+        await settlement_repo.pay_from_world(conn, faction_id, world_id, costs)
+        await city_name_repo.save_name(conn, faction_id, world_id, cell, cleaned)
+    await spend_service.record_spend(faction_id, costs, spend_service.SPEND)
 
 
 async def set_capital(faction_id: int, world_id: int, q: int, r: int, name: str, is_national: bool) -> None:

@@ -22,6 +22,9 @@ CLEARING_PRICE: Amounts = {"CM": 10, "EL": 0, "CS": 2}
 # Per hex of road, whatever else is lit there. Roads the map draws between towns by itself are free and never saved.
 ROAD_PRICE: Amounts = {"CM": 6, "EL": 4, "CS": 2}
 
+# For naming a town or a great city, by its level, every time the name changes. Taking a name away is free.
+NAME_PRICES: dict[int, Amounts] = {2: {"CM": 20, "EL": 20, "CS": 5}, 3: {"CM": 50, "EL": 50, "CS": 10}}
+
 
 def price_change(
     before: Levels, after: Levels, roads_before: Collection[tuple[int, int]] = (), roads_after: Collection[tuple[int, int]] = ()
