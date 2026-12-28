@@ -3,9 +3,12 @@ Lights are stored as the hexes a nation changed, never as a picture. All numbers
 height of the map's grid, then one pair per run of neighbouring hexes with the same level, counted down each
 column in turn: (hexes skipped since the last run) * 4 + level, and (hexes in the run) - 1.
 Levels: 0 dark, 1 villages, 2 towns, 3 a great city. Hexes without a run keep the lights the map gives them.
+With roads there is a 0 before the height and the count of light runs after it, and behind the light runs one pair
+per run of road hexes: hexes skipped since the last run, and (hexes in the run) - 1.
 """
 
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Iterator, Optional
 
 from dtos.settlement import Settlement
 from repositories import map_repo, settlement_repo
@@ -18,6 +21,14 @@ MAX_GRID = 1000
 MAX_CELLS = MAX_GRID * MAX_GRID
 MAX_VARINT_SHIFT = 21
 DAMAGED = "The light map is damaged."
+ROADS_MARK = 0
+
+
+@dataclass(frozen=True)
+class Lights:
+    """What a nation lit on a world: the level of every changed hex, and the hexes its roads run over."""
+    levels: dict[tuple[int, int], int] = field(default_factory=dict)
+    roads: set[tuple[int, int]] = field(default_factory=set)
 
 
 def _read_varints(data: bytes) -> list[int]:
@@ -37,25 +48,36 @@ def _read_varints(data: bytes) -> list[int]:
     return numbers
 
 
-def decode_lights(data: bytes) -> dict[tuple[int, int], int]:
-    """Level of every changed hex. Raises ValueError for anything that is not a light map."""
-    if not data:
-        return {}
-    if len(data) > MAX_LIGHT_BYTES:
-        raise ValueError("That is more detail than a light map can hold. Use larger strokes.")
-    height, *runs = _read_varints(data)
-    if not 0 < height <= MAX_GRID or len(runs) % 2:
-        raise ValueError(DAMAGED)
-    levels = {}
+def _read_runs(pairs: list[int], height: int, level_bits: int) -> Iterator[tuple[tuple[int, int], int]]:
+    """Every hex of the runs with what is written in the lowest bits of its run."""
     at = 0
-    for head, extra in zip(runs[::2], runs[1::2]):
-        start = at + (head >> 2)
+    for head, extra in zip(pairs[::2], pairs[1::2]):
+        start = at + (head >> level_bits)
         at = start + extra + 1
         if at > min(height * MAX_GRID, MAX_CELLS):
             raise ValueError("The light map reaches beyond the map.")
         for cell in range(start, at):
-            levels[divmod(cell, height)] = head & 3
-    return levels
+            yield divmod(cell, height), head & ((1 << level_bits) - 1)
+
+
+def decode_lights(data: bytes) -> Lights:
+    """Raises ValueError for anything that is not a light map."""
+    if not data:
+        return Lights()
+    if len(data) > MAX_LIGHT_BYTES:
+        raise ValueError("That is more detail than a light map can hold. Use larger strokes.")
+    height, *runs = _read_varints(data)
+    light_runs = len(runs) // 2
+    if height == ROADS_MARK:
+        if len(runs) < 2:
+            raise ValueError(DAMAGED)
+        height, light_runs, *runs = runs
+    if not 0 < height <= MAX_GRID or len(runs) % 2 or light_runs * 2 > len(runs):
+        raise ValueError(DAMAGED)
+    return Lights(
+        levels=dict(_read_runs(runs[: light_runs * 2], height, 2)),
+        roads={cell for cell, _ in _read_runs(runs[light_runs * 2 :], height, 0)},
+    )
 
 
 async def get_world_settlements(world_id: int) -> list[Settlement]:
@@ -73,17 +95,18 @@ async def set_lights(faction_id: int, world_id: int, lights: bytes, expected_net
     Charges the difference to what is saved now and keeps the new lights, or does neither.
     expected_net is the price the player agreed to, refund taken off; a different one is refused, never charged.
     """
-    levels = decode_lights(lights)
+    wanted = decode_lights(lights)
     async with settlement_repo.changing_lights(faction_id, world_id) as (conn, territory, saved):
         if territory <= 0:
             raise ValueError("You hold no land on this world.")
-        costs, refunds = light_price_service.price_change(decode_lights(saved), levels)
+        before = decode_lights(saved)
+        costs, refunds = light_price_service.price_change(before.levels, wanted.levels, before.roads, wanted.roads)
         net = {name: costs.get(name, 0) - refunds.get(name, 0) for name in costs.keys() | refunds.keys()}
         net = {name: amount for name, amount in net.items() if amount != 0}
         if expected_net is not None and net != {name: amount for name, amount in expected_net.items() if amount != 0}:
             raise ValueError("Your lights were changed elsewhere meanwhile, so the price is different. Open them again.")
         await settlement_repo.pay_from_world(conn, faction_id, world_id, net)
-        await settlement_repo.save_lights(conn, faction_id, world_id, lights if levels else None)
+        await settlement_repo.save_lights(conn, faction_id, world_id, lights if wanted.levels or wanted.roads else None)
     await spend_service.record_spend(faction_id, costs, spend_service.SPEND)
     await spend_service.record_spend(faction_id, refunds, spend_service.REFUND)
 

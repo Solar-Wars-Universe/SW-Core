@@ -59,7 +59,8 @@ async def pay_from_world(conn, faction_id: int, world_id: int, net: dict[str, in
         if paid is None:
             missing.append(f"{amount:,} {name}")
     if missing:
-        raise ValueError(f"This world does not have {' and '.join(missing)} in stock.")
+        *first, last = missing
+        raise ValueError(f"This world does not have {' and '.join([', '.join(first), last] if first else [last])} in stock.")
 
 
 async def save_lights(conn, faction_id: int, world_id: int, lights: Optional[bytes]) -> None:

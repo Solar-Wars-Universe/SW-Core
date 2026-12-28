@@ -6,8 +6,10 @@
 import asyncpg
 import json
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Optional
 from repositories import war_repo
+from services import occupation_service
 
 
 async def create_war(name: str, faction_id: int, side: str) -> int:
@@ -73,14 +75,19 @@ async def end_war(war_id: int, faction_id: int, winning_sides: list[str], losing
             spirit_type = spirit_types['recovering']
         else:
             continue
-        scaled_value = spirit_type['fixed_value'] * ramp
+        scaled_value = Decimal(str(spirit_type['fixed_value'])) * Decimal(str(ramp))
+        if scaled_value <= 0:
+            continue
         await war_repo.upsert_national_spirit_ended(p['faction_id'], spirit_type['id'], scaled_value)
 
+    if faction_id not in {p['faction_id'] for p in participants}:
+        raise ValueError(f"Your faction is not a participant in war #{war_id}.")
     try:
-        await war_repo.end_war_sp(war_id, faction_id)
+        annexed = await occupation_service.end_war(war_id, faction_id, {p['faction_id']: p['side'] for p in participants}, winning_sides)
     except asyncpg.exceptions.RaiseError as e:
         raise ValueError(str(e)) from e
 
+    await occupation_service.announce(annexed)
     for p in participants:
         await revoke_war_spirits_if_not_at_war(p['faction_id'])
 
@@ -102,6 +109,7 @@ async def end_war(war_id: int, faction_id: int, winning_sides: list[str], losing
         'total_battles': total_battles_row['count'],
         'winning_sides': winning_sides,
         'losing_sides': losing_sides,
+        'annexed': annexed,
     }
 
 
@@ -141,6 +149,7 @@ async def leave_war(war_id: int, faction_id: int) -> dict:
         raise ValueError("War not found.")
     if not await get_participant(war_id, faction_id):
         raise ValueError("Faction is not participating in this war.")
+    await occupation_service.withdraw(war_id, faction_id)
     await war_repo.delete_war_participant(war_id, faction_id)
     await revoke_war_spirits_if_not_at_war(faction_id)
     remaining = await war_repo.count_war_participants(war_id)
