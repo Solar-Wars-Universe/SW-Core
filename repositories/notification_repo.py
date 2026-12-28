@@ -11,23 +11,17 @@ from dtos.user import User
 
 
 async def get_interested_leader_rows(world_id: int, acting_faction_id: Optional[int]) -> List[dict]:
-    """People of the nations with land, buildings or a unit there. The areas of one belt count as one place."""
+    """People of the nations with land, buildings or a unit there."""
     rows = await db.fetch(
         """
-        WITH places AS (
-            SELECT $1::integer AS id
+        WITH present AS (
+            SELECT faction_id FROM world_factions WHERE world_id = $1::integer AND territory > 0
             UNION
-            SELECT other.id FROM worlds here
-            JOIN worlds other ON other.orbit_of = here.orbit_of AND other.name ILIKE '%belt area%'
-            WHERE here.id = $1 AND here.name ILIKE '%belt area%'
-        ), present AS (
-            SELECT wf.faction_id FROM world_factions wf JOIN places p ON p.id = wf.world_id WHERE wf.territory > 0
+            SELECT faction_id FROM faction_world_buildings WHERE world_id = $1 AND amount > 0
             UNION
-            SELECT wb.faction_id FROM faction_world_buildings wb JOIN places p ON p.id = wb.world_id WHERE wb.amount > 0
-            UNION
-            SELECT fl.faction_id FROM fleets fl JOIN places p ON p.id = fl.position
-            WHERE COALESCE(fl.infantry_count, 0) > 0
-               OR EXISTS (SELECT 1 FROM fleet_vehicles fv WHERE fv.fleet_id = fl.id AND fv.amount > 0)
+            SELECT fl.faction_id FROM fleets fl
+            WHERE fl.position = $1 AND (COALESCE(fl.infantry_count, 0) > 0
+               OR EXISTS (SELECT 1 FROM fleet_vehicles fv WHERE fv.fleet_id = fl.id AND fv.amount > 0))
         )
         SELECT DISTINCT f.id as faction_id, f.leader_id as user_id, true as is_leader,
                ($2::integer IS NOT NULL AND f.id = $2) as is_own
