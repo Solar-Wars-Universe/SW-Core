@@ -110,12 +110,16 @@ async def request_user_allegiance(user_id: int, faction_id: int) -> AllegianceRe
     return await allegiance_repo.create_request(user_id, faction_id)
 
 
+async def withdraw_allegiance_request(user_id: int) -> None:
+    await allegiance_repo.delete_requests_of_user(user_id)
+
+
 async def get_pending_allegiance_requests(faction_id: int) -> list:
     return await allegiance_repo.get_pending_requests_for_faction(faction_id)
 
 
 async def approve_allegiance_request(request_id: int, resolved_by: int, display_name: str) -> User:
-    request = await allegiance_repo.resolve_request(request_id, "approved", resolved_by)
+    request = await allegiance_repo.take_request(request_id)
     if request is None:
         raise ValueError("This request no longer needs action, it may have already been resolved.")
     user_data = await set_user_allegiance(request.user_id, display_name)
@@ -130,7 +134,7 @@ async def approve_allegiance_request(request_id: int, resolved_by: int, display_
 
 
 async def deny_allegiance_request(request_id: int, resolved_by: int, display_name: str) -> None:
-    request = await allegiance_repo.resolve_request(request_id, "denied", resolved_by)
+    request = await allegiance_repo.take_request(request_id)
     if request is None:
         raise ValueError("This request no longer needs action, it may have already been resolved.")
 
