@@ -15,6 +15,7 @@ class NationalSpirit:
     modifier_value: float
     granted_at: Optional[datetime]
     expires_at: Optional[datetime]
+    season_end: Optional[str] = None
 
     @classmethod
     def from_row(cls, row) -> "NationalSpirit":
@@ -24,6 +25,7 @@ class NationalSpirit:
             modifier_value=float(row["modifier_value"]),
             granted_at=row["granted_at"],
             expires_at=row["expires_at"],
+            season_end=row["season_end"] if "season_end" in row else None,
         )
 
     @classmethod

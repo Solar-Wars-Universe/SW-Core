@@ -206,6 +206,14 @@ def calculate_population_growth(
     return math.floor(population * growth_percent * 2 / 100)
 
 
+def apply_world_population_limits(worlds: Dict[int, Dict], world_info: Dict[int, Dict], limits: Dict[int, int]) -> None:
+    for world_id, limit in limits.items():
+        growth = worlds.get(world_id, {}).get('population_growth', 0)
+        if growth > 0:
+            room = max(0, limit - world_info[world_id]['population'])
+            worlds[world_id]['population_growth'] = int(min(growth, room))
+
+
 def apply_faction_population_limit(pop_growth_by_world: Dict[int, int], current_total_population: int, effective_limit: int) -> Dict[int, int]:
     if effective_limit < 0:
         return dict(pop_growth_by_world)

@@ -44,7 +44,7 @@ async def get_due_recruitments(horizon: datetime) -> list[dict]:
 async def get_moving_fleets() -> list[dict]:
     rows = await db.fetch(
         """
-        SELECT f.id, f.moving_since, f.moving_to, w1.name as from_world, w2.name as to_world
+        SELECT f.id, f.faction_id, f.moving_since, f.arrival_time, f.moving_to, w1.name as from_world, w2.name as to_world
         FROM fleets f
         JOIN worlds w1 ON f.position = w1.id
         JOIN worlds w2 ON f.moving_to = w2.id

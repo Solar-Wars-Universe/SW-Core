@@ -7,6 +7,7 @@ import logging
 import re
 from datetime import datetime, timezone, timedelta
 from repositories import recruit_repo
+from services.national_spirit_service import get_time_factor
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ def parse_irp_time(time_str: str) -> timedelta:
 
 async def create_recruitment(faction_id: int, amount: int, irp_time_str: str, role_name: str = "soldiers", fleet_id: int = None) -> dict:
     start_time = datetime.now(timezone.utc)
-    completion_time = start_time + parse_irp_time(irp_time_str)
+    completion_time = start_time + parse_irp_time(irp_time_str) * await get_time_factor(faction_id, 'recruitment_time', start_time)
     result = await recruit_repo.insert_recruitment(faction_id, amount, role_name, start_time, completion_time)
     row = dict(result) if result else None
     if row:

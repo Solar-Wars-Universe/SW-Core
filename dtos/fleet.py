@@ -23,6 +23,7 @@ class Fleet:
     moving_since: Optional[object]
     infantry_count: Optional[int]
     type_name: Optional[str]
+    arrival_time: Optional[object] = None
 
     @classmethod
     def from_row(cls, row) -> "Fleet":
@@ -41,6 +42,7 @@ class Fleet:
             moving_since=row["moving_since"] if "moving_since" in row else None,
             infantry_count=row["infantry_count"] if "infantry_count" in row else None,
             type_name=row["type_name"] if "type_name" in row else None,
+            arrival_time=row["arrival_time"] if "arrival_time" in row else None,
         )
 
     @classmethod
@@ -64,6 +66,7 @@ class FleetListing:
     type_name: Optional[str]
     faction_name: str
     faction_color: str
+    arrival_time: Optional[object] = None
 
     @classmethod
     def from_row(cls, row) -> "FleetListing":
@@ -82,6 +85,7 @@ class FleetListing:
             type_name=row["type_name"],
             faction_name=row["faction_name"],
             faction_color=row["faction_color"],
+            arrival_time=row["arrival_time"] if "arrival_time" in row else None,
         )
 
     @classmethod

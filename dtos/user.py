@@ -28,6 +28,8 @@ class User:
     notify_world_ids: Tuple[int, ...]
     allegiance: Optional[str]
     treatment: Optional[str]
+    auto_transfer: bool = False
+    auto_convoy: bool = False
 
     @classmethod
     def from_row(cls, row) -> "User":
@@ -68,6 +70,8 @@ class User:
             notify_world_ids=tuple(notify_world_ids) if notify_world_ids else (),
             allegiance=allegiance,
             treatment=treatment,
+            auto_transfer=bool(row["auto_transfer"]) if "auto_transfer" in row else False,
+            auto_convoy=bool(row["auto_convoy"]) if "auto_convoy" in row else False,
         )
 
     @classmethod

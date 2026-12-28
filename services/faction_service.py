@@ -77,6 +77,39 @@ async def set_population_limit(faction_id: int, population_limit: Optional[int])
     return population_limit
 
 
+async def set_world_population_limit(faction_id: int, world_id: int, population_limit: Optional[int]) -> Optional[int]:
+    from repositories.econ_repo import get_max_population_capacity
+
+    if population_limit is not None:
+        if population_limit < 0:
+            raise ValueError("Population limit cannot be negative.")
+        physical_capacity = await get_max_population_capacity(faction_id, world_id)
+        if population_limit > physical_capacity:
+            raise ValueError(
+                f"Population limit cannot exceed your physical capacity of {physical_capacity:,} on this world."
+            )
+    await faction_repo.set_world_population_limit(faction_id, world_id, population_limit)
+    return population_limit
+
+
+async def get_world_population_limits(faction_id: int) -> dict:
+    return await faction_repo.get_world_population_limits(faction_id)
+
+
+async def set_hibernated(faction_id: int, hibernated: bool) -> None:
+    await faction_repo.set_hibernated(faction_id, hibernated)
+    cache_manager.invalidate_faction(faction_id)
+
+
+async def list_hibernated_factions() -> list:
+    return await faction_repo.list_hibernated_factions()
+
+
+async def hide_hibernated(rows: list, faction_id_of, viewer_faction_id: Optional[int]) -> list:
+    hidden = {f.id for f in await faction_repo.list_hibernated_factions()} - {viewer_faction_id}
+    return [row for row in rows if faction_id_of(row) not in hidden]
+
+
 async def update_faction_details(faction_id: int, color: Optional[str],
                                  formal_name: Optional[str], flag: Optional[str],
                                  capital_world_id: Optional[int] = None) -> dict:

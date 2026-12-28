@@ -24,8 +24,8 @@ async def call_set_fleet_status(fleet_id: int, status_name: str):
     await db.execute("SELECT sp_set_fleet_status($1, $2)", fleet_id, status_name)
 
 
-async def call_move_fleet(fleet_id: int, destination_id: int, moved_since):
-    await db.execute("SELECT sp_move_fleet($1, $2, $3)", fleet_id, destination_id, moved_since)
+async def call_move_fleet(fleet_id: int, destination_id: int, moved_since, arrival_time):
+    await db.execute("SELECT sp_move_fleet($1, $2, $3, $4)", fleet_id, destination_id, moved_since, arrival_time)
 
 
 async def call_add_vehicle_to_fleet(fleet_id: int, vehicle_id: int, amount: int):
@@ -52,7 +52,7 @@ async def get_fleet_row(fleet_id: int) -> Optional[Fleet]:
         SELECT f.id, f.name, f.faction_id, f.faction_fleet_number,
                f.health, f.total_cs, f.status_id, f.infantry_count,
                fs.name as status_name, w.name as position_name, f.position,
-               w2.name as moving_to_name, f.moving_since, ft.name as type_name
+               w2.name as moving_to_name, f.moving_since, f.arrival_time, ft.name as type_name
         FROM fleets f
         JOIN fleet_status fs ON f.status_id = fs.id
         JOIN worlds w ON f.position = w.id
@@ -97,6 +97,36 @@ async def call_transfer_vehicle(from_fleet_id: int, to_fleet_id: int, vehicle_id
         "SELECT sp_transfer_vehicle($1, $2, $3, $4)",
         from_fleet_id, to_fleet_id, vehicle_id, amount
     )
+
+
+async def set_merge_target(fleet_id: int, target_fleet_id: int) -> None:
+    await db.execute("UPDATE fleets SET merge_into_fleet_id = $2 WHERE id = $1", fleet_id, target_fleet_id)
+
+
+async def relocate_empty_fleet(fleet_id: int, destination_id: int) -> bool:
+    row = await db.fetchrow("""
+        UPDATE fleets f SET position = $2
+        WHERE f.id = $1 AND f.moving_to IS NULL AND COALESCE(f.infantry_count, 0) = 0
+          AND f.status_id IN (SELECT id FROM fleet_status WHERE LOWER(name) IN ('idle', 'defence', 'patrol'))
+          AND NOT EXISTS (SELECT 1 FROM fleet_vehicles fv WHERE fv.fleet_id = f.id AND fv.amount > 0)
+          AND NOT EXISTS (SELECT 1 FROM vehicle_construction vc WHERE vc.fleet_id = f.id)
+          AND NOT EXISTS (SELECT 1 FROM military_recruitment mr WHERE mr.fleet_id = f.id AND mr.status = 'training')
+        RETURNING f.id
+    """, fleet_id, destination_id)
+    return row is not None
+
+
+async def get_refit_candidates(faction_id: int, vehicle_id: int) -> list:
+    return await db.fetch("""
+        SELECT f.id, f.name, f.faction_fleet_number, f.position, f.moving_to,
+               fs.name AS status_name, w.name AS world_name, fv.amount
+        FROM fleet_vehicles fv
+        JOIN fleets f ON fv.fleet_id = f.id
+        JOIN fleet_status fs ON f.status_id = fs.id
+        JOIN worlds w ON f.position = w.id
+        WHERE f.faction_id = $1 AND fv.vehicle_id = $2 AND fv.amount > 0
+        ORDER BY f.faction_fleet_number
+    """, faction_id, vehicle_id)
 
 
 async def get_fleet_by_identifier_row(fleet_identifier: str, faction_id: int) -> Optional[Fleet]:
@@ -242,7 +272,7 @@ async def get_fleets(faction_id: Optional[int] = None, world_id: Optional[int] =
     rows = await db.fetch(
         f"""SELECT f.id, f.name, f.faction_fleet_number, fs.name as status,
                   w.name as position, f.position as position_id,
-                  w2.name as moving_to_name, f.moving_since,
+                  w2.name as moving_to_name, f.moving_since, f.arrival_time,
                   f.health, f.total_cs, f.faction_id,
                   ft.name as type_name,
                   COALESCE(NULLIF(fac.formal_name, ''), fac.name) as faction_name, fac.color as faction_color

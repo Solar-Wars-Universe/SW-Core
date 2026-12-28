@@ -55,6 +55,29 @@ async def set_user_ephemeral(user_id: int, value: bool) -> User:
     return user_data
 
 
+async def get_user_automation(user_id: int) -> dict:
+    user = await get_user(user_id)
+    return {
+        'auto_transfer': bool(user and user.auto_transfer),
+        'auto_convoy': bool(user and user.auto_convoy),
+    }
+
+
+async def _store_user(user_data: Optional[User]) -> User:
+    if user_data is None:
+        raise ValueError("You are not registered in the database yet.")
+    cache_manager.users[user_data.id] = user_data
+    return user_data
+
+
+async def set_user_auto_transfer(user_id: int, value: bool) -> User:
+    return await _store_user(await user_repo.set_user_auto_transfer(user_id, value))
+
+
+async def set_user_auto_convoy(user_id: int, value: bool) -> User:
+    return await _store_user(await user_repo.set_user_auto_convoy(user_id, value))
+
+
 async def get_user_allegiance(user_id: int) -> Optional[str]:
     user = await get_user(user_id)
     if user is None:

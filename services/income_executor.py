@@ -7,12 +7,12 @@ import json
 import math
 import asyncio
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Callable, Dict, List
 
 import logging
 
 from services.building_efficiency_service import calculate_efficiency, detect_specialization, get_infantry_allocation_by_world
-from services.national_spirit_service import get_active_efficiency_bonus
+from services.national_spirit_service import get_active_efficiency_bonus, get_time_factor
 
 logger = logging.getLogger(__name__)
 from services.travel_time_service import calculate_travel_time
@@ -49,6 +49,7 @@ from repositories.income_repo import (
     fetch_level_10_building_count,
     fetch_debris_status_id,
     fetch_faction_population_limit,
+    fetch_world_population_limits,
     apply_fleet_damage,
     mark_fleets_as_debris,
     apply_income_cycle,
@@ -74,6 +75,7 @@ from services.income_calculator import (
     calculate_influence_income,
     calculate_population_growth,
     apply_faction_population_limit,
+    apply_world_population_limits,
     build_efficiency_cache,
     compute_world_production,
     plan_cs_withdrawals,
@@ -240,8 +242,9 @@ async def _process_trade_deals(
             for t in pending_transfers
         ]
         travel_times = await asyncio.gather(*travel_tasks)
+        time_factor = await get_time_factor(faction_id, 'travel_time', current_time)
         for i, transfer in enumerate(pending_transfers):
-            transfer['arrival_time'] = current_time + travel_times[i]
+            transfer['arrival_time'] = current_time + travel_times[i] * time_factor
             transfers_to_create.append(transfer)
 
     return world_resources, transfers_to_create
@@ -522,6 +525,9 @@ async def preview_income(faction_id: int, shared_cache: dict = None) -> Dict:
         preview['worlds'].setdefault(wid, {})
         preview['worlds'][wid]['population_growth'] = int(pop_growth)
 
+    world_population_limits = await fetch_world_population_limits(faction_id)
+    apply_world_population_limits(preview['worlds'], world_cs_info, world_population_limits)
+
     faction_population_limit = await fetch_faction_population_limit(faction_id)
     if faction_population_limit is not None:
         faction_physical_capacity = await get_max_population_capacity(faction_id)
@@ -552,7 +558,10 @@ SCOPE_LEVELS = {
 }
 
 
-async def execute_income(faction_id: int, shared_cache: dict = None, scope: str = 'full', preview: Dict = None):
+async def execute_income(
+    faction_id: int, shared_cache: dict = None, scope: str = 'full', preview: Dict = None,
+    penalties: bool = True, apply_cycle: Callable = None,
+):
     if shared_cache is None:
         shared_cache = {}
 
@@ -569,7 +578,7 @@ async def execute_income(faction_id: int, shared_cache: dict = None, scope: str 
 
     if scope_level >= SCOPE_LEVELS['extractors_refineries_trade_upkeep']:
         cs_deficit_by_system = preview.get('_cs_deficit_by_system', {})
-        if cs_deficit_by_system:
+        if cs_deficit_by_system and penalties:
             trace = preview.get('_cs_upkeep_trace', {})
             for system_id, deficit in cs_deficit_by_system.items():
                 logger.warning(
@@ -634,6 +643,8 @@ async def execute_income(faction_id: int, shared_cache: dict = None, scope: str 
     if scope_level >= SCOPE_LEVELS['full']:
         for wid, info in preview.get('_world_cs_info', {}).items():
             pop_growth = preview['worlds'].get(wid, {}).get('population_growth', 0)
+            if not penalties:
+                pop_growth = max(0, pop_growth)
             if pop_growth != 0:
                 population_deltas.append({
                     'world_id': wid,
@@ -660,7 +671,7 @@ async def execute_income(faction_id: int, shared_cache: dict = None, scope: str 
                 'escort_fleet_id': transfer.get('escort_fleet_id'),
             })
 
-    await apply_income_cycle(
+    await (apply_cycle or apply_income_cycle)(
         faction_id,
         er_delta,
         influence_delta,
@@ -703,7 +714,7 @@ async def execute_income(faction_id: int, shared_cache: dict = None, scope: str 
 
     if scope_level >= SCOPE_LEVELS['full']:
         from services import megaproject_service
-        await megaproject_service.charge_megaproject_maintenance(faction_id)
+        await megaproject_service.charge_megaproject_maintenance(faction_id, disable_unpaid=penalties)
 
     return {
         'resources_earned': resources_earned,

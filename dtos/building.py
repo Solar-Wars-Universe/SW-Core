@@ -4,6 +4,7 @@
 # permission from the copyright holder. Contact: f4rsantos@gmail.com
 
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Dict, List, Optional
 
 
@@ -80,3 +81,6 @@ class FactionBuildingStats:
     by_resource_weighted: Dict[str, int]
     by_type: Dict[str, int]
     by_type_weighted: Dict[str, int]
+    exact_total_weighted: Decimal
+    exact_by_resource: Dict[str, Decimal]
+    exact_by_type: Dict[str, Decimal]

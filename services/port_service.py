@@ -8,6 +8,7 @@ from typing import Optional
 
 from repositories import megaproject_repo, port_repo
 from services.transfer_service import deduct_resources
+from services.national_spirit_service import get_time_factor
 from services.travel_time_service import calculate_travel_time
 from utils.lane_pathfinding import LaneEdge, RouteResult, build_lane_graph, find_fastest_route
 
@@ -238,6 +239,7 @@ async def calculate_best_route(
     _validate_traffic_type(traffic_type)
 
     direct_duration = await calculate_travel_time(from_world_name, to_world_name)
+    time_factor = await get_time_factor(traveling_faction_id, 'travel_time')
 
     lane_edges = await _build_lane_edges(traveling_faction_id, traffic_type)
     graph = build_lane_graph(direct_duration.total_seconds(), from_world_id, to_world_id, lane_edges)
@@ -245,7 +247,7 @@ async def calculate_best_route(
     route = find_fastest_route(graph, from_world_id, to_world_id)
     if route is None:
         return {
-            'duration': direct_duration,
+            'duration': direct_duration * time_factor,
             'used_lanes': False,
             'world_path': [from_world_id, to_world_id],
             'saving_seconds': 0.0,
@@ -254,8 +256,8 @@ async def calculate_best_route(
     saving_seconds = max(0.0, direct_duration.total_seconds() - route.total_seconds)
 
     return {
-        'duration': timedelta(seconds=route.total_seconds),
+        'duration': timedelta(seconds=route.total_seconds) * time_factor,
         'used_lanes': route.used_lanes,
         'world_path': route.world_path,
-        'saving_seconds': saving_seconds,
+        'saving_seconds': saving_seconds * time_factor,
     }

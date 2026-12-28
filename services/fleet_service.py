@@ -10,10 +10,14 @@ from typing import List, Optional
 from repositories import fleet_repo
 from dtos.fleet import Fleet, FleetListing
 from services import spend_service
+from utils.economy_errors import economy_error
 from services.building_efficiency_service import calculate_effective_efficiency
 from services.local_deduction import deduct_local_proportional
 
 logger = logging.getLogger(__name__)
+
+MOVABLE_STATUSES = ('idle', 'defence', 'patrol', 'blockading', 'ftl supply')
+DEBRIS_ID_PREFIX = 'id:'
 
 
 async def create_fleet(faction_id: int, name: Optional[str], world_id: int) -> dict:
@@ -30,10 +34,10 @@ async def set_fleet_status(fleet_id: int, status_name: str):
         raise ValueError(str(e)) from e
 
 
-async def move_fleet(fleet_id: int, destination_id: int, moved_since, notify: bool = True):
+async def move_fleet(fleet_id: int, destination_id: int, moved_since, arrival_time, notify: bool = True):
     origin = await fleet_repo.get_fleet_row(fleet_id) if notify else None
     try:
-        await fleet_repo.call_move_fleet(fleet_id, destination_id, moved_since)
+        await fleet_repo.call_move_fleet(fleet_id, destination_id, moved_since, arrival_time)
     except asyncpg.exceptions.RaiseError as e:
         raise ValueError(str(e)) from e
 
@@ -110,7 +114,8 @@ async def get_unit_vehicle_resource_totals(unit_id: int) -> dict:
 async def buy_vehicle(faction_id: int, world_id: int, fleet_id: int, vehicle_id: int,
                       amount: int, factory_space: int, completion, costs: list) -> int:
     import json
-    from datetime import datetime, timedelta, timezone
+    from datetime import timezone
+    total_costs = {c['name']: c['amount'] * amount for c in costs}
     try:
         row = await fleet_repo.call_buy_vehicle(
             faction_id, world_id, fleet_id, vehicle_id, amount, factory_space, completion,
@@ -125,11 +130,10 @@ async def buy_vehicle(faction_id: int, world_id: int, fleet_id: int, vehicle_id:
         await event_queue.push(due, 'construction_complete', {
             'order_id': order_id, 'fleet_id': fleet_id, 'vehicle_id': vehicle_id, 'quantity': amount
         })
-        total_costs = {c['name']: c['amount'] * amount for c in costs}
         await spend_service.record_spend(faction_id, total_costs, spend_service.SPEND)
         return order_id
     except asyncpg.exceptions.RaiseError as e:
-        raise ValueError(str(e)) from e
+        raise economy_error(e, total_costs) from e
 
 
 
@@ -165,6 +169,62 @@ async def transfer_vehicle(from_fleet_id: int, to_fleet_id: int, vehicle_id: int
         await fleet_repo.call_transfer_vehicle(from_fleet_id, to_fleet_id, vehicle_id, amount)
     except asyncpg.exceptions.RaiseError as e:
         raise ValueError(str(e)) from e
+
+
+async def relocate_empty_fleet(fleet_id: int, destination_id: int) -> bool:
+    return await fleet_repo.relocate_empty_fleet(fleet_id, destination_id)
+
+
+async def dispatch_convoy(from_unit, to_unit, vehicle_id: int, amount: int) -> dict:
+    from datetime import datetime, timezone
+    from services.event_queue import event_queue
+    from services.travel_time_service import calculate_faction_travel_time
+
+    if from_unit['status_name'].lower() not in MOVABLE_STATUSES:
+        raise ValueError(f"The source unit cannot send vehicles while its status is {from_unit['status_name']}.")
+
+    if to_unit['status_name'].lower() in ('travelling', 'debris'):
+        raise ValueError(f"The destination unit cannot receive a convoy while its status is {to_unit['status_name']}.")
+
+    now = datetime.now(timezone.utc)
+    travel_time = await calculate_faction_travel_time(
+        from_unit['world_name'], to_unit['world_name'], from_unit['faction_id'], now
+    )
+    arrival = now + travel_time
+    target_name = to_unit['name'] or f"Unit #{to_unit['faction_fleet_number']}"
+    convoy = await create_fleet(from_unit['faction_id'], f"Convoy to {target_name}", from_unit['position'])
+    loaded = False
+    try:
+        await transfer_vehicle(from_unit['id'], convoy['id'], vehicle_id, amount)
+        loaded = True
+        await fleet_repo.set_merge_target(convoy['id'], to_unit['id'])
+        await move_fleet(convoy['id'], to_unit['position'], now, arrival)
+    except Exception:
+        if loaded:
+            await transfer_vehicle(convoy['id'], from_unit['id'], vehicle_id, amount)
+        await fleet_repo.delete_fleet(convoy['id'])
+        raise
+
+    await event_queue.push(arrival, 'fleet_arrival', {'fleet_id': convoy['id'], 'to_world_id': to_unit['position']})
+    return {'number': convoy['faction_fleet_number'], 'arrival_time': arrival}
+
+
+async def resolve_debris(identifier: str, target_faction_id: Optional[int] = None) -> dict:
+    text = str(identifier).strip()
+    rows = await list_debris_fleets(faction_id=target_faction_id)
+    if text.startswith(DEBRIS_ID_PREFIX):
+        matches = [r for r in rows if str(r['id']) == text[len(DEBRIS_ID_PREFIX):]]
+    else:
+        number = text.lstrip('#')
+        matches = [
+            r for r in rows
+            if str(r['faction_fleet_number']) == number or (r['name'] or '').lower() == text.lower()
+        ]
+    if not matches:
+        raise ValueError(f"Debris fleet '{identifier}' not found.")
+    if len(matches) > 1:
+        raise ValueError("Several factions have debris matching that. Set the target faction.")
+    return matches[0]
 
 
 async def get_fleet_by_identifier(fleet_identifier: str, faction_id: int) -> Optional[Fleet]:

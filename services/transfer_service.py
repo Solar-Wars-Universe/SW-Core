@@ -11,7 +11,8 @@ from typing import Optional, List
 from dtos.transfer import Transfer, TransferResource, PendingTransfer
 from repositories import transfer_repo
 from services import spend_service
-from services.travel_time_service import calculate_travel_time, format_travel_time
+from utils.economy_errors import economy_error
+from services.travel_time_service import calculate_faction_travel_time, format_travel_time
 from services.treasury_service import find_best_worlds_for_multiple_resources
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ async def deduct_resources(faction_id: int, world_id: Optional[int], resources: 
     try:
         await transfer_repo.call_deduct_resources(faction_id, world_id, _resources_to_array(resources), conn)
     except asyncpg.exceptions.RaiseError as e:
-        raise ValueError(str(e)) from e
+        raise economy_error(e, resources) from e
     await spend_service.record_spend(faction_id, resources, spend_service.SPEND)
 
 
@@ -118,6 +119,24 @@ async def intercept_transfer(transfer_id: int, fleet_id: int, world_id: int):
         logger.exception(f"Transfer {transfer_id} interception notification failed")
 
 
+async def apply_blockade_interception(
+    transfer_id: int, from_faction_id: int, to_faction_id: int, from_world_id: int, to_world_id: int
+) -> Optional[dict]:
+    if from_world_id == to_world_id:
+        return None
+    from services.blockade_service import get_blockading_fleet_for_world
+    for world_id, faction_id in ((from_world_id, from_faction_id), (to_world_id, to_faction_id)):
+        fleet_id = await get_blockading_fleet_for_world(world_id, faction_id)
+        if fleet_id is None:
+            continue
+        try:
+            await intercept_transfer(transfer_id, fleet_id, world_id)
+        except ValueError:
+            return None
+        return {'fleet_id': fleet_id, 'world_id': world_id}
+    return None
+
+
 async def seize_transfer(transfer_id: int, faction_id: int, world_id: int):
     try:
         await transfer_repo.call_seize_transfer(transfer_id, faction_id, world_id)
@@ -197,7 +216,7 @@ async def execute_physical_transfer(
         )
         travel_time = route_info['duration']
     else:
-        travel_time = await calculate_travel_time(from_world_name, to_world_name, current_time)
+        travel_time = await calculate_faction_travel_time(from_world_name, to_world_name, from_faction_id, current_time)
     arrival_time = current_time + travel_time
     travel_str = await format_travel_time(travel_time)
 
@@ -211,7 +230,7 @@ async def execute_physical_transfer(
     if escort_fleet_id is not None:
         from services.fleet_service import move_fleet
         from services.event_queue import event_queue
-        await move_fleet(escort_fleet_id, to_world_id, current_time, notify=False)
+        await move_fleet(escort_fleet_id, to_world_id, current_time, arrival_time, notify=False)
         await event_queue.push(arrival_time, 'fleet_arrival', {'fleet_id': escort_fleet_id, 'to_world_id': to_world_id})
 
     from utils.currency import handle_return
@@ -280,10 +299,7 @@ async def list_pending_transfers(
         n = len(params)
         where_parts.append(f"(rt.from_world_id = ${n} OR rt.to_world_id = ${n})")
 
-    if not where_parts:
-        return []
-
-    where_clause = " AND ".join(where_parts)
+    where_clause = " AND ".join(where_parts) or "TRUE"
     return await transfer_repo.get_pending_transfers_rows(where_clause, params)
 
 

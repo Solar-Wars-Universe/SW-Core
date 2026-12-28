@@ -3,45 +3,28 @@
 # via any medium, is strictly prohibited without explicit written
 # permission from the copyright holder. Contact: f4rsantos@gmail.com
 
+from datetime import datetime
+from typing import Optional
+
 from database.db_manager import db
 from dtos.national_spirit import NationalSpirit
 
 
-async def get_active_efficiency_bonus(faction_id: int) -> float:
-    row = await db.fetchrow(
-        """
-        SELECT COALESCE(SUM(ns.modifier_value), 0) as total
-        FROM national_spirits ns
-        JOIN spirit_types st ON ns.spirit_type_id = st.id
-        WHERE ns.faction_id = $1 AND st.effect_type = 'efficiency'
-        """,
-        faction_id,
+async def get_modifier_total(faction_id: Optional[int], effect_types: list[str], when: datetime) -> float:
+    total = await db.fetchval(
+        "SELECT COALESCE(SUM(modifier_value), 0) FROM sp_active_spirits($1, $2) WHERE effect_type = ANY($3)",
+        faction_id, when, effect_types,
     )
-    return float(row['total']) if row else 0.0
+    return float(total or 0)
 
 
-async def get_active_factory_efficiency_bonus(faction_id: int) -> float:
-    row = await db.fetchrow(
-        """
-        SELECT COALESCE(SUM(ns.modifier_value), 0) as total
-        FROM national_spirits ns
-        JOIN spirit_types st ON ns.spirit_type_id = st.id
-        WHERE ns.faction_id = $1 AND st.effect_type = 'efficiency_factory'
-        """,
-        faction_id,
-    )
-    return float(row['total']) if row else 0.0
-
-
-async def get_national_spirits(faction_id: int) -> list[NationalSpirit]:
+async def get_national_spirits(faction_id: int, when: datetime) -> list[NationalSpirit]:
     rows = await db.fetch(
         """
-        SELECT st.display_name, st.effect_type, ns.modifier_value, ns.granted_at, ns.expires_at
-        FROM national_spirits ns
-        JOIN spirit_types st ON ns.spirit_type_id = st.id
-        WHERE ns.faction_id = $1
-        ORDER BY ns.granted_at
+        SELECT display_name, effect_type, modifier_value, granted_at, expires_at, season_end
+        FROM sp_active_spirits($1, $2)
+        ORDER BY granted_at NULLS LAST, display_name
         """,
-        faction_id,
+        faction_id, when,
     )
     return NationalSpirit.from_rows(rows)

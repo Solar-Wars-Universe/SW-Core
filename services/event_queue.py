@@ -89,7 +89,7 @@ class EventQueue:
 
     async def load_fleet_arrivals(self):
         from repositories import event_queue_repo
-        from services.travel_time_service import calculate_travel_time
+        from services.travel_time_service import resolve_arrival
 
         now = datetime.now(timezone.utc)
         horizon = now + LOOKAHEAD
@@ -101,11 +101,10 @@ class EventQueue:
 
         for fleet in moving_fleets:
             try:
-                moving_since = fleet['moving_since']
-                if moving_since.tzinfo is None:
-                    moving_since = moving_since.replace(tzinfo=timezone.utc)
-                travel_time = await calculate_travel_time(fleet['from_world'], fleet['to_world'], moving_since)
-                arrival = moving_since + travel_time
+                arrival = await resolve_arrival(
+                    fleet['from_world'], fleet['to_world'], fleet['moving_since'],
+                    fleet['arrival_time'], fleet['faction_id'],
+                )
                 if arrival <= horizon:
                     await self.push(max(arrival, now), 'fleet_arrival', {'fleet_id': fleet['id'], 'to_world_id': fleet['moving_to']})
             except Exception:

@@ -4,7 +4,7 @@
 # permission from the copyright holder. Contact: f4rsantos@gmail.com
 
 from repositories import building_repo
-from services.national_spirit_service import get_active_factory_efficiency_bonus
+from services.national_spirit_service import get_active_efficiency_bonus, get_active_factory_efficiency_bonus
 from typing import Dict, Optional, Tuple
 import math
 
@@ -160,17 +160,16 @@ async def get_building_breakdown(faction_id: int, stats=None) -> Dict:
 
 
 def _specialization_from_stats(stats) -> Tuple[bool, str, float]:
-    if stats.total_weighted == 0:
+    total = stats.exact_total_weighted
+    if total == 0:
         return False, '', 0.0
 
-    threshold = stats.total_weighted * 0.5
-
-    for resource, count in stats.by_resource_weighted.items():
-        if count >= threshold:
+    for resource, count in stats.exact_by_resource.items():
+        if count * 2 >= total:
             return True, resource, SPECIALIZATION_OTHER_BONUS
 
-    for building_type, count in stats.by_type_weighted.items():
-        if building_type != 'other' and count >= threshold:
+    for building_type, count in stats.exact_by_type.items():
+        if building_type != 'other' and count * 2 >= total:
             return True, building_type, SPECIALIZATION_OTHER_BONUS
 
     return False, '', 0.0
@@ -183,7 +182,7 @@ async def detect_specialization(faction_id: int, stats=None) -> Tuple[bool, str,
 
 
 async def calculate_effective_efficiency(faction_id: int, building_type: str = None, resource_name: str = None, stats=None) -> float:
-    base_efficiency = await calculate_efficiency(faction_id)
+    base_efficiency = await calculate_efficiency(faction_id) + await get_active_efficiency_bonus(faction_id)
     is_specialized, spec_type, bonus = await detect_specialization(faction_id, stats=stats)
     factory_bonus = await get_active_factory_efficiency_bonus(faction_id) if building_type == 'factory' else 0.0
 
@@ -204,7 +203,7 @@ async def calculate_effective_efficiency(faction_id: int, building_type: str = N
 
 
 async def get_faction_efficiency_map(faction_id: int, stats=None) -> Dict[tuple, float]:
-    base = await calculate_efficiency(faction_id)
+    base = await calculate_efficiency(faction_id) + await get_active_efficiency_bonus(faction_id)
     is_specialized, spec_type, _ = await detect_specialization(faction_id, stats=stats)
     factory_bonus = await get_active_factory_efficiency_bonus(faction_id)
 
@@ -238,7 +237,8 @@ async def get_efficiency_info(faction_id: int) -> Dict:
     building_cap = await calculate_building_cap(faction_id)
     building_efficiency = await calculate_building_efficiency(faction_id)
     infantry_penalty = await get_faction_infantry_penalty(faction_id)
-    base_efficiency = round_efficiency(building_efficiency - infantry_penalty)
+    megaproject_penalty = await get_megaproject_efficiency_penalty(faction_id)
+    base_efficiency = round_efficiency(building_efficiency - infantry_penalty - megaproject_penalty)
     is_specialized, spec_type, bonus = _specialization_from_stats(stats)
     breakdown = _breakdown_from_stats(stats)
     total_hexes = await get_faction_total_hexes(faction_id)
@@ -250,6 +250,7 @@ async def get_efficiency_info(faction_id: int) -> Dict:
         'total_hexes': total_hexes,
         'building_efficiency': building_efficiency,
         'infantry_penalty': infantry_penalty,
+        'megaproject_penalty': megaproject_penalty,
         'base_efficiency': base_efficiency,
         'is_specialized': is_specialized,
         'specialization_type': spec_type,
