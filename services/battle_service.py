@@ -107,9 +107,8 @@ async def leave_battle(battle_id: int, faction_id: int) -> dict:
     if idle_status:
         await battle_repo.set_fleets_status(fleet_ids, idle_status['id'])
     remaining = await battle_repo.count_battle_participants(battle_id)
-    if remaining == 0:
-        await battle_repo.delete_battle(battle_id)
-    return {'fleet_names': fleet_names, 'fleet_count': len(user_fleets), 'remaining': remaining, 'battle_ended': remaining == 0}
+    has_ended = await battle_repo.close_abandoned_battle(battle_id)
+    return {'fleet_names': fleet_names, 'fleet_count': len(user_fleets), 'remaining': remaining, 'battle_ended': has_ended}
 
 
 async def create_standalone_war(world_name: str, faction_id: int, side: str) -> int:

@@ -169,8 +169,30 @@ async def count_battle_participants(battle_id: int) -> int:
     return await db.fetchval("SELECT COUNT(*) FROM battle_participants WHERE battle_id = $1", battle_id)
 
 
-async def delete_battle(battle_id: int) -> None:
-    await db.execute("DELETE FROM battles WHERE id = $1", battle_id)
+async def close_if_abandoned(conn, battle_id: int) -> bool:
+    """Ends a battle that has fewer than two sides left, and releases whoever is still in it."""
+    if await conn.fetchval("SELECT id FROM battles WHERE id = $1 FOR UPDATE", battle_id) is None:
+        return True
+    if await conn.fetchval("SELECT COUNT(DISTINCT side) FROM battle_participants WHERE battle_id = $1", battle_id) > 1:
+        return False
+    await conn.execute(
+        """
+        WITH released AS (DELETE FROM battle_participants WHERE battle_id = $1 RETURNING fleet_id)
+        UPDATE fleets SET fighting_fleet_id = NULL, status_id = (SELECT id FROM fleet_status WHERE LOWER(name) = 'idle')
+        WHERE id IN (SELECT fleet_id FROM released)
+          AND status_id = (SELECT id FROM fleet_status WHERE LOWER(name) = 'in combat')
+        """,
+        battle_id,
+    )
+    await conn.execute("DELETE FROM battles WHERE id = $1", battle_id)
+    return True
+
+
+async def close_abandoned_battle(battle_id: int) -> bool:
+    await db._ensure_connected()
+    async with db.get_connection() as conn:
+        async with conn.transaction():
+            return await close_if_abandoned(conn, battle_id)
 
 
 async def create_war(name: str):
