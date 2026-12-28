@@ -42,7 +42,7 @@ async def fetch_fleet_cs_by_status(faction_id: int, status_ids: dict) -> Dict:
     patrol_id     = status_ids.get('patrol', -1)
     travelling_id = status_ids.get('travelling', -1)
     ftl_supply_id = status_ids.get('ftl supply', -1)
-    battle_id     = status_ids.get('battle', -1)
+    battle_ids    = ', '.join(str(status_ids.get(name, -1)) for name in ('battle', 'in combat', 'blockading'))
     mothballed_id = status_ids.get('mothballed', -1)
     debris_id     = status_ids.get('debris', -1)
 
@@ -50,7 +50,7 @@ async def fetch_fleet_cs_by_status(faction_id: int, status_ids: dict) -> Dict:
         SELECT
             COALESCE(SUM(CASE WHEN status_id = {idle_id} THEN total_cs ELSE 0 END), 0) as idle_cs,
             COALESCE(SUM(CASE WHEN status_id IN ({defence_id}, {patrol_id}, {travelling_id}, {ftl_supply_id}) THEN total_cs ELSE 0 END), 0) as defence_patrol_cs,
-            COALESCE(SUM(CASE WHEN status_id = {battle_id} THEN total_cs ELSE 0 END), 0) as battle_cs,
+            COALESCE(SUM(CASE WHEN status_id IN ({battle_ids}) THEN total_cs ELSE 0 END), 0) as battle_cs,
             COALESCE(SUM(CASE WHEN status_id = {mothballed_id} THEN total_cs ELSE 0 END), 0) as mothballed_cs
         FROM fleets
         WHERE faction_id = $1 AND status_id != {debris_id}
