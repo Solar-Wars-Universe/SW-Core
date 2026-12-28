@@ -3,6 +3,8 @@
 # via any medium, is strictly prohibited without explicit written
 # permission from the copyright holder. Contact: f4rsantos@gmail.com
 
+import asyncio
+
 from repositories import building_repo
 from services.national_spirit_service import get_active_efficiency_bonus, get_active_factory_efficiency_bonus
 from typing import Dict, Optional, Tuple
@@ -52,12 +54,15 @@ async def get_faction_total_hexes(faction_id: int) -> int:
     return await building_repo.get_faction_total_hexes(faction_id)
 
 
-async def calculate_building_cap(faction_id: int) -> int:
-    total_hexes = await get_faction_total_hexes(faction_id)
+def building_cap_for(total_hexes: int) -> int:
     if total_hexes == 0:
         return 0
     cap = 172 * math.pow(total_hexes, 0.2)
     return int(cap)
+
+
+async def calculate_building_cap(faction_id: int) -> int:
+    return building_cap_for(await get_faction_total_hexes(faction_id))
 
 
 async def get_faction_infantry_penalty(faction_id: int) -> float:
@@ -206,7 +211,11 @@ async def get_faction_efficiency_map(faction_id: int, stats=None) -> Dict[tuple,
     base = await calculate_efficiency(faction_id) + await get_active_efficiency_bonus(faction_id)
     is_specialized, spec_type, _ = await detect_specialization(faction_id, stats=stats)
     factory_bonus = await get_active_factory_efficiency_bonus(faction_id)
+    return efficiency_map_of(base, is_specialized, spec_type, factory_bonus)
 
+
+def efficiency_map_of(base: float, is_specialized: bool, spec_type: str, factory_bonus: float):
+    """base: efficiency with the bonus of national spirits, before any specialization."""
     if not is_specialized:
         def _eff(building_type, resource_name):
             bonus = factory_bonus if building_type == 'factory' else 0.0
@@ -231,17 +240,19 @@ async def get_faction_efficiency_map(faction_id: int, stats=None) -> Dict[tuple,
 
 
 async def get_efficiency_info(faction_id: int) -> Dict:
-    stats = await building_repo.get_faction_building_stats(faction_id)
+    stats, total_hexes, building_efficiency, infantry_penalty, megaproject_penalty = await asyncio.gather(
+        building_repo.get_faction_building_stats(faction_id),
+        get_faction_total_hexes(faction_id),
+        calculate_building_efficiency(faction_id),
+        get_faction_infantry_penalty(faction_id),
+        get_megaproject_efficiency_penalty(faction_id),
+    )
     building_count_unweighted = stats.total_unweighted
     building_count_weighted = stats.total_weighted
-    building_cap = await calculate_building_cap(faction_id)
-    building_efficiency = await calculate_building_efficiency(faction_id)
-    infantry_penalty = await get_faction_infantry_penalty(faction_id)
-    megaproject_penalty = await get_megaproject_efficiency_penalty(faction_id)
+    building_cap = building_cap_for(total_hexes)
     base_efficiency = round_efficiency(building_efficiency - infantry_penalty - megaproject_penalty)
     is_specialized, spec_type, bonus = _specialization_from_stats(stats)
     breakdown = _breakdown_from_stats(stats)
-    total_hexes = await get_faction_total_hexes(faction_id)
 
     return {
         'building_count': building_count_unweighted,
