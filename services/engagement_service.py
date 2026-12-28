@@ -133,10 +133,10 @@ async def answer_result(battle_id: int, faction_id: int, accept: bool) -> None:
                 if _side_of(participants, faction_id) == result.proposer_side:
                     raise PermissionError("The other side has to answer this result.")
                 if not accept:
-                    await engagement_repo.close_result(conn, result.id, "disputed")
+                    await engagement_repo.remove_result(conn, result.id)
                 else:
                     sides = {row["fleet_id"]: row["side"] for row in participants}
-                    await engagement_repo.close_result(conn, result.id, "accepted", sides)
+                    await engagement_repo.accept_result(conn, result.id, sides)
                     await engagement_repo.end_battle(conn, battle_id, faction_id)
                     for fleet_id, amount in sorted(result.damage.items()):
                         if fleet_id in sides:
@@ -160,15 +160,14 @@ async def withdraw_result(battle_id: int, faction_id: int) -> None:
                 raise ValueError("There is no result to withdraw.")
             if result.proposer_id != faction_id:
                 raise PermissionError("Only the nation that entered the result can withdraw it.")
-            await engagement_repo.close_result(conn, result.id, "withdrawn")
+            await engagement_repo.remove_result(conn, result.id)
 
 
 async def get_result(battle_id: int) -> Optional[BattleResult]:
-    """The last result entered for a battle that is still going on."""
+    """The result that waits for an answer."""
     if not await engagement_repo.is_ready():
         return None
-    result = await engagement_repo.get_latest(battle_id)
-    return result if result and result.status in ("pending", "disputed") else None
+    return await engagement_repo.get_waiting(battle_id)
 
 
 async def get_position(fleet_id: int) -> Optional[int]:

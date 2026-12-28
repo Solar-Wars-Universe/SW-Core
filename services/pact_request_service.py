@@ -8,7 +8,6 @@ from dtos.pact_request import PactRequest
 from repositories import pact_repo, pact_request_repo
 from services import pact_service
 
-ANSWERED_DAYS = 7
 NOT_READY = "Requests to join pacts are not ready yet. Try again later."
 ALREADY_ANSWERED = "This request has already been answered."
 
@@ -18,16 +17,14 @@ async def _get_pending(request_id: int) -> PactRequest:
         raise ValueError(NOT_READY)
     request = await pact_request_repo.get(request_id)
     if request is None:
-        raise LookupError("Request not found.")
-    if request.status != "pending":
-        raise ValueError(ALREADY_ANSWERED)
+        raise LookupError(ALREADY_ANSWERED)
     return request
 
 
 async def list_requests(faction_id: int) -> List[PactRequest]:
     if not await pact_request_repo.is_ready():
         return []
-    return await pact_request_repo.list_for_faction(faction_id, ANSWERED_DAYS)
+    return await pact_request_repo.list_for_faction(faction_id)
 
 
 async def request_join(pact_id: int, faction_id: int) -> PactRequest:
@@ -47,14 +44,14 @@ async def withdraw_request(request_id: int, faction_id: int) -> None:
     request = await _get_pending(request_id)
     if request.faction_id != faction_id:
         raise PermissionError("Only the nation that asked can withdraw this request.")
-    if not await pact_request_repo.close(request_id, "withdrawn"):
+    if not await pact_request_repo.remove(request_id):
         raise ValueError(ALREADY_ANSWERED)
 
 
 async def deny_request(request_id: int, leader_faction_id: int) -> PactRequest:
     request = await _get_pending(request_id)
     _require_leader(request, leader_faction_id)
-    if not await pact_request_repo.close(request_id, "denied"):
+    if not await pact_request_repo.remove(request_id):
         raise ValueError(ALREADY_ANSWERED)
     return request
 

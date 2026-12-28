@@ -39,25 +39,21 @@ async def get(request_id: int) -> Optional[PactRequest]:
     return PactRequest.from_row(row) if row else None
 
 
-async def list_for_faction(faction_id: int, answered_days: int) -> List[PactRequest]:
+async def list_for_faction(faction_id: int) -> List[PactRequest]:
     rows = await db.fetch(
         f"""
         {SELECT_REQUESTS}
-        WHERE (p.leader_id = $1 AND r.status = 'pending')
-           OR (r.faction_id = $1 AND (r.status = 'pending'
-               OR (r.status IN ('approved', 'denied') AND r.resolved_at > now() - make_interval(days => $2))))
+        WHERE p.leader_id = $1 OR r.faction_id = $1
         ORDER BY r.requested_at
         """,
-        faction_id, answered_days,
+        faction_id,
     )
     return PactRequest.from_rows(rows)
 
 
-async def close(request_id: int, status: str) -> bool:
-    return await db.fetchval(
-        "UPDATE pact_requests SET status = $2, resolved_at = now() WHERE id = $1 AND status = 'pending' RETURNING id",
-        request_id, status,
-    ) is not None
+async def remove(request_id: int) -> bool:
+    """Answered or withdrawn requests are not kept."""
+    return await db.fetchval("DELETE FROM pact_requests WHERE id = $1 RETURNING id", request_id) is not None
 
 
 async def approve(request_id: int, removed_faction_ids: List[int]) -> bool:
@@ -65,8 +61,7 @@ async def approve(request_id: int, removed_faction_ids: List[int]) -> bool:
     return await db.fetchval(
         """
         WITH approved AS (
-            UPDATE pact_requests SET status = 'approved', resolved_at = now()
-            WHERE id = $1 AND status = 'pending'
+            DELETE FROM pact_requests WHERE id = $1
             RETURNING id, pact_id, faction_id
         ), removed AS (
             DELETE FROM pact_members m USING approved a

@@ -148,15 +148,23 @@ async def get_pending(conn, battle_id: int) -> Optional[BattleResult]:
     return BattleResult.from_row(row) if row else None
 
 
-async def get_latest(battle_id: int) -> Optional[BattleResult]:
-    row = await db.fetchrow(f"{SELECT_RESULTS} WHERE r.battle_id = $1 ORDER BY r.id DESC LIMIT 1", battle_id)
+async def get_waiting(battle_id: int) -> Optional[BattleResult]:
+    row = await db.fetchrow(f"{SELECT_RESULTS} WHERE r.battle_id = $1 AND r.status = 'pending'", battle_id)
     return BattleResult.from_row(row) if row else None
 
 
-async def close_result(conn, result_id: int, status: str, sides: Optional[dict] = None) -> None:
+async def remove_result(conn, result_id: int) -> None:
+    await conn.execute("DELETE FROM battle_results WHERE id = $1", result_id)
+
+
+async def accept_result(conn, result_id: int, sides: dict) -> None:
+    """Kept only while the ground still has to change hands for it; the website deletes it once that is done."""
     await conn.execute(
-        "UPDATE battle_results SET status = $2, sides = $3::jsonb, resolved_at = now() WHERE id = $1",
-        result_id, status, json.dumps(sides) if sides else None,
+        "UPDATE battle_results SET status = 'accepted', sides = $2::jsonb, resolved_at = now() WHERE id = $1",
+        result_id, json.dumps(sides),
+    )
+    await conn.execute(
+        "DELETE FROM battle_results WHERE id = $1 AND (holder_side IS NULL OR world_id IS NULL OR war_id IS NULL)", result_id
     )
 
 

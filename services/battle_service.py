@@ -24,8 +24,7 @@ async def start_battle(war_id: int, fleet_id: int, side: str, world_id: int) -> 
 async def _require_no_result_waiting(battle_id: int) -> None:
     if not await engagement_repo.is_ready():
         return
-    result = await engagement_repo.get_latest(battle_id)
-    if result and result.status == 'pending':
+    if await engagement_repo.get_waiting(battle_id):
         raise ValueError("A result is waiting for an answer.")
 
 
