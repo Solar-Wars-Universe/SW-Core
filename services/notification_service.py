@@ -3,6 +3,7 @@
 # via any medium, is strictly prohibited without explicit written
 # permission from the copyright holder. Contact: f4rsantos@gmail.com
 
+import json
 import logging
 from typing import Optional
 
@@ -227,6 +228,10 @@ async def _collect_faction_recipients(
 
 async def _deliver(user_id: int, settings: dict, embed: discord.Embed):
     if _bot is None:
+        # The website cannot reach Discord, so the bot sends it.
+        if settings["mode"] == MODE_DM or settings["channel_id"] is not None:
+            channel_id = None if settings["mode"] == MODE_DM else settings["channel_id"]
+            await notification_repo.queue_web_notification(user_id, channel_id, embed.to_dict())
         return
 
     if settings["mode"] == MODE_DM:
@@ -247,6 +252,14 @@ async def _deliver(user_id: int, settings: dict, embed: discord.Embed):
     if channel is None:
         return
     await channel.send(content=f"<@{user_id}>", embed=embed)
+
+
+async def send_web_notifications(limit: int) -> None:
+    """Sends what the website left for the bot. A message that cannot be sent is dropped, as when the bot acts itself."""
+    for row in await notification_repo.take_web_notifications(limit):
+        embed = json.loads(row["embed"]) if isinstance(row["embed"], str) else row["embed"]
+        settings = {"mode": MODE_DM if row["channel_id"] is None else MODE_CHANNEL, "channel_id": row["channel_id"]}
+        await _dispatch({row["user_id"]: (settings, True)}, discord.Embed.from_dict(embed))
 
 
 async def _dispatch(recipients: dict, embed: discord.Embed):
@@ -425,9 +438,6 @@ async def notify_battle_result(faction_ids: list, title: str, description: str):
 
 
 async def notify_allegiance_resolved(user_id: int, faction_display_name: str, approved: bool):
-    if _bot is None:
-        return
-
     if approved:
         description = f"Your request to declare allegiance to **{faction_display_name}** has been approved."
         title = "Allegiance Approved"
@@ -437,12 +447,7 @@ async def notify_allegiance_resolved(user_id: int, faction_display_name: str, ap
 
     embed = create_embed(title=title, description=description)
 
-    user = _bot.get_user(user_id)
-    if user is None:
-        user = await _bot.fetch_user(user_id)
-    if user is None:
-        return
-    await user.send(embed=embed)
+    await _deliver(user_id, {"mode": MODE_DM, "channel_id": None}, embed)
 
 
 async def notify_income_cycle_complete():

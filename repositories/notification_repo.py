@@ -3,6 +3,7 @@
 # via any medium, is strictly prohibited without explicit written
 # permission from the copyright holder. Contact: f4rsantos@gmail.com
 
+import json
 from typing import List, Optional
 
 from database.db_manager import db
@@ -10,24 +11,30 @@ from dtos.user import User
 
 
 async def get_interested_leader_rows(world_id: int, acting_faction_id: Optional[int]) -> List[dict]:
+    """People of the nations with land, buildings or a unit there. The areas of one belt count as one place."""
     rows = await db.fetch(
         """
+        WITH places AS (
+            SELECT $1::integer AS id
+            UNION
+            SELECT other.id FROM worlds here
+            JOIN worlds other ON other.orbit_of = here.orbit_of AND other.name ILIKE '%belt area%'
+            WHERE here.id = $1 AND here.name ILIKE '%belt area%'
+        ), present AS (
+            SELECT wf.faction_id FROM world_factions wf JOIN places p ON p.id = wf.world_id WHERE wf.territory > 0
+            UNION
+            SELECT wb.faction_id FROM faction_world_buildings wb JOIN places p ON p.id = wb.world_id WHERE wb.amount > 0
+            UNION
+            SELECT fl.faction_id FROM fleets fl JOIN places p ON p.id = fl.position
+            WHERE COALESCE(fl.infantry_count, 0) > 0
+               OR EXISTS (SELECT 1 FROM fleet_vehicles fv WHERE fv.fleet_id = fl.id AND fv.amount > 0)
+        )
         SELECT DISTINCT f.id as faction_id, f.leader_id as user_id, true as is_leader,
                ($2::integer IS NOT NULL AND f.id = $2) as is_own
         FROM factions f
         WHERE f.leader_id IS NOT NULL
           AND (
-            EXISTS (
-              SELECT 1 FROM world_factions wf
-              WHERE wf.world_id = $1 AND wf.faction_id = f.id
-                AND COALESCE(wf.territory, 0) > 0
-            )
-            OR EXISTS (
-              SELECT 1 FROM fleets fl
-              JOIN fleet_vehicles fv ON fv.fleet_id = fl.id
-              WHERE fl.faction_id = f.id AND fl.position = $1
-                AND fv.amount > 0
-            )
+            f.id IN (SELECT faction_id FROM present)
           )
 
         UNION ALL
@@ -38,17 +45,7 @@ async def get_interested_leader_rows(world_id: int, acting_faction_id: Optional[
         JOIN users u ON u.allegiance = COALESCE(NULLIF(f.formal_name, ''), f.name)
         WHERE (f.leader_id IS NULL OR u.id != f.leader_id)
           AND (
-            EXISTS (
-              SELECT 1 FROM world_factions wf
-              WHERE wf.world_id = $1 AND wf.faction_id = f.id
-                AND COALESCE(wf.territory, 0) > 0
-            )
-            OR EXISTS (
-              SELECT 1 FROM fleets fl
-              JOIN fleet_vehicles fv ON fv.fleet_id = fl.id
-              WHERE fl.faction_id = f.id AND fl.position = $1
-                AND fv.amount > 0
-            )
+            f.id IN (SELECT faction_id FROM present)
           )
         """,
         world_id,
@@ -167,3 +164,23 @@ async def set_user_notify_settings(
         world_ids,
     )
     return User.from_row(row) if row else None
+
+
+async def queue_web_notification(user_id: int, channel_id: Optional[int], embed: dict) -> None:
+    """For the bot to send. What it could not send within a day is no news any more."""
+    await db.execute("DELETE FROM web_notifications WHERE created_at < now() - interval '1 day'")
+    await db.execute(
+        "INSERT INTO web_notifications (user_id, channel_id, embed) VALUES ($1, $2, $3::jsonb)",
+        user_id, channel_id, json.dumps(embed),
+    )
+
+
+async def take_web_notifications(limit: int) -> List[dict]:
+    rows = await db.fetch(
+        """
+        DELETE FROM web_notifications WHERE id IN (SELECT id FROM web_notifications ORDER BY id LIMIT $1)
+        RETURNING id, user_id, channel_id, embed
+        """,
+        limit,
+    )
+    return [dict(row) for row in sorted(rows, key=lambda row: row["id"])]
