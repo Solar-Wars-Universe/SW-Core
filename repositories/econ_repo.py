@@ -145,6 +145,27 @@ async def get_mega_factory_capacity(faction_id: int, world_id: Optional[int] = N
     return row['c'] or 0
 
 
+async def get_factory_space_in_use(faction_id: int, world_id: Optional[int] = None) -> dict:
+    row = await db.fetchrow(
+        """
+        SELECT COALESCE(SUM(o.space) FILTER (WHERE NOT o.is_large), 0)::bigint AS factory,
+               COALESCE(SUM(o.space) FILTER (WHERE o.is_large), 0)::bigint AS mega_factory
+        FROM (
+            SELECT vc.factory_space_used AS space,
+                   COALESCE(((v.vehicle_data[1])::jsonb->>'length')::numeric, 0) > 1000 AS is_large
+            FROM vehicle_construction vc
+            JOIN vehicles v ON v.id = vc.vehicle_id
+            JOIN fleets f ON f.id = vc.fleet_id
+            WHERE f.faction_id = $1 AND ($2::integer IS NULL OR vc.world_id = $2)
+              AND vc.completion_date > CURRENT_TIMESTAMP
+        ) o
+        """,
+        faction_id,
+        world_id,
+    )
+    return {'factory': row['factory'], 'mega_factory': row['mega_factory']}
+
+
 async def get_world_storage_for_resource(faction_id: int, resource_id: int) -> list[dict]:
     rows = await db.fetch(
         """

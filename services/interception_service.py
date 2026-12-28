@@ -21,13 +21,11 @@ NOT_YOURS = "Transfer not found, not intercepted, or you are not the interceptin
 async def intercept(faction_id: int, transfer_id: int, fleet_id: Optional[int] = None) -> dict:
     async with interception_repo.get_connection() as conn:
         async with conn.transaction():
-            transfer = await interception_repo.lock_in_transit(conn, faction_id, transfer_id)
+            transfer = await interception_repo.lock_in_transit(conn, transfer_id)
             if transfer is None:
                 raise LookupError("Transfer not found or not in transit.")
             if faction_id in (transfer["from_faction_id"], transfer["to_faction_id"]):
                 raise ValueError("You cannot intercept your own transfer.")
-            if not transfer["has_cause"]:
-                raise ValueError("You must be at war with the sender or receiver, or be blockading them there.")
             world_id = transfer["near_world_id"]
             world_name = await interception_repo.get_world_name(conn, world_id)
             fleet_id = _choose([row["id"] for row in await interception_repo.usable_units_at(conn, faction_id, world_id)], fleet_id, world_name)

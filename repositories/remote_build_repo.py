@@ -35,6 +35,22 @@ async def get_waiting(world_id: int) -> list:
     """, world_id)
 
 
+async def delete_abandoned(faction_id: int, max_age_days: int) -> None:
+    await db.execute("""
+        DELETE FROM fleets f
+        USING remote_builds rb
+        WHERE rb.fleet_id = f.id AND f.faction_id = $1
+          AND rb.created_at < now() - make_interval(days => $2)
+          AND NOT EXISTS (SELECT 1 FROM fleet_vehicles fv WHERE fv.fleet_id = f.id AND fv.amount > 0)
+          AND NOT EXISTS (SELECT 1 FROM vehicle_construction vc WHERE vc.fleet_id = f.id)
+          AND NOT EXISTS (
+              SELECT 1 FROM resource_transfers t
+              JOIN transfer_statuses s ON s.id = t.status_id
+              WHERE t.to_faction_id = $1 AND t.to_world_id = rb.world_id AND s.name = 'in_transit'
+          )
+    """, faction_id, max_age_days)
+
+
 async def delete_waiting(fleet_id: int) -> None:
     await db.execute("DELETE FROM remote_builds WHERE fleet_id = $1", fleet_id)
 

@@ -34,6 +34,9 @@ def factory_runs(space: float, capacity: int, used: int, is_large: bool) -> int:
     return math.ceil(space / capacity) if is_large else 0
 
 
+ABANDONED_AFTER_DAYS = 14
+
+
 async def _build_time(faction_id: int, world_id: int, length: float, amount: int) -> Optional[timedelta]:
     is_large = length > LARGE_VEHICLE_LENGTH
     capacity, used = await fleet_service.get_factory_info(world_id, faction_id, is_large)
@@ -101,6 +104,7 @@ async def start_remote_build(faction_id: int, target_unit, target_world: dict, v
     try:
         await fleet_repo.set_merge_target(unit['id'], target_unit['id'])
         if plan['is_waiting']:
+            await remote_build_repo.delete_abandoned(faction_id, ABANDONED_AFTER_DAYS)
             await remote_build_repo.add_waiting(unit['id'], world['id'], vehicle['id'], amount)
             if plan['supply']:
                 result = await supply_service.send_supply(faction_id, world, plan['supply'])

@@ -14,41 +14,25 @@ NEAR_WORLD = """
     CASE WHEN now() < rt.start_time + (rt.arrival_time - rt.start_time) / 2 THEN rt.from_world_id ELSE rt.to_world_id END
 """
 
-# War with either side of the shipment, or a blockade of one's own there against either.
-CAUSE = f"""
-    EXISTS (
-        SELECT 1 FROM war_participants mine
-        JOIN war_participants foe ON foe.war_id = mine.war_id AND foe.side <> mine.side
-        WHERE mine.faction_id = $1 AND foe.faction_id IN (rt.from_faction_id, rt.to_faction_id)
-    ) OR EXISTS (
-        SELECT 1 FROM blockades b
-        JOIN blockade_targets bt ON bt.blockade_id = b.id
-        JOIN blockade_fleets bf ON bf.blockade_id = b.id
-        JOIN fleets held ON held.id = bf.fleet_id
-        WHERE b.world_id = {NEAR_WORLD} AND held.faction_id = $1
-          AND bt.faction_id IN (rt.from_faction_id, rt.to_faction_id)
-    )
-"""
-
 
 def get_connection():
     return db.get_connection()
 
 
-async def lock_in_transit(conn, faction_id: int, transfer_id: int):
+async def lock_in_transit(conn, transfer_id: int):
     return await conn.fetchrow(
         f"""
         SELECT rt.id, rt.from_faction_id, rt.to_faction_id, rt.escort_fleet_id,
                fw.name AS from_world_name, tw.name AS to_world_name,
-               {NEAR_WORLD} AS near_world_id, ({CAUSE}) AS has_cause
+               {NEAR_WORLD} AS near_world_id
         FROM resource_transfers rt
         JOIN transfer_statuses ts ON ts.id = rt.status_id
         JOIN worlds fw ON fw.id = rt.from_world_id
         JOIN worlds tw ON tw.id = rt.to_world_id
-        WHERE rt.id = $2 AND ts.name = 'in_transit' AND rt.arrival_time > now()
+        WHERE rt.id = $1 AND ts.name = 'in_transit' AND rt.arrival_time > now()
         FOR UPDATE OF rt
         """,
-        faction_id, transfer_id,
+        transfer_id,
     )
 
 
@@ -111,7 +95,6 @@ async def interceptable_ids(faction_id: int) -> list[int]:
               SELECT 1 FROM fleets f JOIN fleet_status fs ON fs.id = f.status_id
               WHERE f.faction_id = $1 AND f.position = {NEAR_WORLD} AND {USABLE_UNIT}
           )
-          AND ({CAUSE})
         """,
         faction_id,
     )
