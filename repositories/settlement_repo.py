@@ -6,14 +6,21 @@ from dtos.settlement import Settlement
 
 
 async def get_world_settlements(world_id: int) -> list[Settlement]:
+    """Every nation that holds land there or arranged something."""
     rows = await db.fetch(
         """
-        SELECT s.faction_id, f.name AS faction_name, f.formal_name, f.capital_world_id,
-               s.world_id, s.capital_q, s.capital_r, s.capital_name, s.lights
-        FROM faction_settlements s
-        JOIN factions f ON f.id = s.faction_id
-        WHERE s.world_id = $1
-        ORDER BY s.faction_id
+        SELECT f.id AS faction_id, f.name AS faction_name, f.formal_name, f.capital_world_id,
+               w.id AS world_id, s.capital_q, s.capital_r, s.capital_name, s.lights,
+               COALESCE(people.amount, 0) AS population,
+               COALESCE(land.territory, 0) * COALESCE(w.population_capacity_per_hex, 0) AS population_capacity
+        FROM worlds w
+        CROSS JOIN factions f
+        LEFT JOIN faction_settlements s ON s.faction_id = f.id AND s.world_id = w.id
+        LEFT JOIN world_factions land ON land.faction_id = f.id AND land.world_id = w.id
+        LEFT JOIN local_treasury people ON people.faction_id = f.id AND people.world_id = w.id
+            AND people.resource_id = (SELECT id FROM resources WHERE name = 'Population')
+        WHERE w.id = $1 AND (s.faction_id IS NOT NULL OR land.territory > 0)
+        ORDER BY f.id
         """,
         world_id,
     )
@@ -34,21 +41,11 @@ async def changing_lights(faction_id: int, world_id: int):
             yield conn, territory or 0, bytes(lights or b"")
 
 
-async def pay_from_world(conn, faction_id: int, world_id: int, net: dict[str, int]) -> None:
-    """Takes positive amounts from the stock on that world and adds negative ones to it."""
-    ids = {row["name"]: row["id"] for row in await conn.fetch("SELECT id, name FROM resources WHERE name = ANY($1::text[])", list(net))}
+async def pay_from_world(conn, faction_id: int, world_id: int, costs: dict[str, int]) -> None:
+    ids = {row["name"]: row["id"] for row in await conn.fetch("SELECT id, name FROM resources WHERE name = ANY($1::text[])", list(costs))}
     missing = []
     # Always in the same order, so two payments cannot wait for each other.
-    for name, amount in sorted(net.items(), key=lambda entry: ids[entry[0]]):
-        if amount < 0:
-            await conn.execute(
-                """
-                INSERT INTO local_treasury (world_id, faction_id, resource_id, amount) VALUES ($1, $2, $3, $4)
-                ON CONFLICT (world_id, faction_id, resource_id) DO UPDATE SET amount = local_treasury.amount + EXCLUDED.amount
-                """,
-                world_id, faction_id, ids[name], -amount,
-            )
-            continue
+    for name, amount in sorted(costs.items(), key=lambda entry: ids[entry[0]]):
         paid = await conn.fetchval(
             """
             UPDATE local_treasury SET amount = amount - $4

@@ -4,7 +4,7 @@ from typing import List, Optional
 
 @dataclass(frozen=True, slots=True)
 class Settlement:
-    """What a nation arranged on one world: its capital there and which hexes are lit differently."""
+    """A nation on one world: its people, its capital there and which hexes it lit differently."""
 
     faction_id: int
     faction_name: str
@@ -14,6 +14,8 @@ class Settlement:
     capital_name: Optional[str]
     is_national: bool
     lights: bytes
+    population: int
+    population_capacity: int
 
     @classmethod
     def from_row(cls, row) -> "Settlement":
@@ -27,6 +29,8 @@ class Settlement:
             capital_name=row["capital_name"],
             is_national=has_capital and row["capital_world_id"] == row["world_id"],
             lights=bytes(row["lights"] or b""),
+            population=int(row["population"]),
+            population_capacity=int(row["population_capacity"]),
         )
 
     @classmethod

@@ -7,6 +7,7 @@ With roads there is a 0 before the height and the count of light runs after it, 
 per run of road hexes: hexes skipped since the last run, and (hexes in the run) - 1.
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Iterator, Optional
 
@@ -22,6 +23,9 @@ MAX_CELLS = MAX_GRID * MAX_GRID
 MAX_VARINT_SHIFT = 21
 DAMAGED = "The light map is damaged."
 ROADS_MARK = 0
+# From the emptiest land that counts to land that is full.
+GROWTH_DOUBLINGS = 8
+GROWTH_STEPS = 20
 
 
 @dataclass(frozen=True)
@@ -80,6 +84,18 @@ def decode_lights(data: bytes) -> Lights:
     )
 
 
+def light_growth(population: int, capacity: int) -> float:
+    """
+    How far a nation's lights on a world have grown, 0 to 1, from how full its land there is. Every doubling counts
+    the same, so even a sudden change of population moves the lights only a little. Coarse on purpose: everybody
+    may see it, and it must not give the population away.
+    """
+    if population <= 0 or capacity <= 0:
+        return 0.0
+    growth = 1 + math.log2(min(1.0, population / capacity)) / GROWTH_DOUBLINGS
+    return max(0, round(growth * GROWTH_STEPS)) / GROWTH_STEPS
+
+
 async def get_world_settlements(world_id: int) -> list[Settlement]:
     return await settlement_repo.get_world_settlements(world_id)
 
@@ -90,25 +106,22 @@ async def _require_land(faction_id: int, world_id: int) -> None:
         raise ValueError("You hold no land on this world.")
 
 
-async def set_lights(faction_id: int, world_id: int, lights: bytes, expected_net: Optional[dict[str, int]] = None) -> None:
+async def set_lights(faction_id: int, world_id: int, lights: bytes, expected_costs: Optional[dict[str, int]] = None) -> None:
     """
     Charges the difference to what is saved now and keeps the new lights, or does neither.
-    expected_net is the price the player agreed to, refund taken off; a different one is refused, never charged.
+    expected_costs is the price the player agreed to; a different one is refused, never charged.
     """
     wanted = decode_lights(lights)
     async with settlement_repo.changing_lights(faction_id, world_id) as (conn, territory, saved):
         if territory <= 0:
             raise ValueError("You hold no land on this world.")
         before = decode_lights(saved)
-        costs, refunds = light_price_service.price_change(before.levels, wanted.levels, before.roads, wanted.roads)
-        net = {name: costs.get(name, 0) - refunds.get(name, 0) for name in costs.keys() | refunds.keys()}
-        net = {name: amount for name, amount in net.items() if amount != 0}
-        if expected_net is not None and net != {name: amount for name, amount in expected_net.items() if amount != 0}:
+        costs = light_price_service.price_change(before.levels, wanted.levels, before.roads, wanted.roads)
+        if expected_costs is not None and costs != {name: amount for name, amount in expected_costs.items() if amount != 0}:
             raise ValueError("Your lights were changed elsewhere meanwhile, so the price is different. Open them again.")
-        await settlement_repo.pay_from_world(conn, faction_id, world_id, net)
+        await settlement_repo.pay_from_world(conn, faction_id, world_id, costs)
         await settlement_repo.save_lights(conn, faction_id, world_id, lights if wanted.levels or wanted.roads else None)
     await spend_service.record_spend(faction_id, costs, spend_service.SPEND)
-    await spend_service.record_spend(faction_id, refunds, spend_service.REFUND)
 
 
 def clean_name(name: str) -> Optional[str]:
