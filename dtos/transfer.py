@@ -110,6 +110,7 @@ class PendingTransfer:
     intercepting_faction_name: Optional[str]
     intercepting_unit_name: Optional[str]
     escort_name: Optional[str]
+    start_time: Optional[datetime] = None
 
     @classmethod
     def from_row(cls, row) -> "PendingTransfer":
@@ -129,6 +130,7 @@ class PendingTransfer:
             intercepting_faction_name=row["intercepting_faction_name"],
             intercepting_unit_name=row["intercepting_unit_name"],
             escort_name=row["escort_name"],
+            start_time=row.get("start_time"),
         )
 
     @classmethod
