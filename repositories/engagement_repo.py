@@ -25,6 +25,14 @@ async def is_ready() -> bool:
     return await db.fetchval("SELECT to_regclass('public.battle_results')") is not None
 
 
+async def get_position(fleet_id: int) -> Optional[int]:
+    return await db.fetchval("SELECT position FROM fleets WHERE id = $1", fleet_id)
+
+
+async def get_battle_of(fleet_id: int) -> Optional[int]:
+    return await db.fetchval("SELECT battle_id FROM battle_participants WHERE fleet_id = $1 ORDER BY battle_id LIMIT 1", fleet_id)
+
+
 async def lock_fleets(conn, fleet_ids: list) -> dict:
     rows = await conn.fetch(
         """

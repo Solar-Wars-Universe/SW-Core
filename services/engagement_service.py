@@ -18,8 +18,12 @@ RESULT_WAITING = "A result is waiting for an answer."
 OUT_OF_ACTION = {"debris", "mothballed", "travelling"}
 
 
+async def is_ready() -> bool:
+    return await engagement_repo.is_ready()
+
+
 async def require_ready() -> None:
-    if not await engagement_repo.is_ready():
+    if not await is_ready():
         raise ValueError(NOT_READY)
 
 
@@ -165,6 +169,14 @@ async def get_result(battle_id: int) -> Optional[BattleResult]:
         return None
     result = await engagement_repo.get_latest(battle_id)
     return result if result and result.status in ("pending", "disputed") else None
+
+
+async def get_position(fleet_id: int) -> Optional[int]:
+    return await engagement_repo.get_position(fleet_id)
+
+
+async def get_battle_of(fleet_id: int) -> Optional[int]:
+    return await engagement_repo.get_battle_of(fleet_id)
 
 
 async def list_units(battle_id: int) -> list:
