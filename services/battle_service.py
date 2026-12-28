@@ -7,7 +7,7 @@ import asyncpg
 import json
 import logging
 from typing import Optional
-from repositories import battle_repo
+from repositories import battle_repo, engagement_repo
 from services import notification_service
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,16 @@ async def start_battle(war_id: int, fleet_id: int, side: str, world_id: int) -> 
         raise ValueError(str(e)) from e
 
 
+async def _require_no_result_waiting(battle_id: int) -> None:
+    if not await engagement_repo.is_ready():
+        return
+    result = await engagement_repo.get_latest(battle_id)
+    if result and result.status == 'pending':
+        raise ValueError("A result is waiting for an answer.")
+
+
 async def end_battle(battle_id: int, faction_id: int) -> dict:
+    await _require_no_result_waiting(battle_id)
     stats = await battle_repo.get_battle_stats(battle_id)
 
     fleet_count = await battle_repo.get_battle_fleet_count(battle_id)
@@ -87,6 +96,7 @@ async def join_battle(battle_id: int, fleet_id: int, side: str) -> dict:
 
 
 async def leave_battle(battle_id: int, faction_id: int) -> dict:
+    await _require_no_result_waiting(battle_id)
     user_fleets = await battle_repo.get_user_fleets_in_battle(battle_id, faction_id)
     if not user_fleets:
         raise ValueError("Faction has no fleets in this battle.")

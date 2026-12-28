@@ -416,6 +416,14 @@ async def notify_battle_ended(
     await _dispatch(recipients, embed)
 
 
+async def notify_battle_result(faction_ids: list, title: str, description: str):
+    recipients = {}
+    for faction_id in faction_ids:
+        recipients.update(await _collect_faction_recipients(faction_id, EVENT_BATTLE))
+    if recipients:
+        await _dispatch(recipients, create_embed(title=title, description=description))
+
+
 async def notify_allegiance_resolved(user_id: int, faction_display_name: str, approved: bool):
     if _bot is None:
         return
