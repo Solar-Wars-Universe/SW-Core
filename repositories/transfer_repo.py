@@ -244,3 +244,14 @@ async def get_transfer_resource_rows_bulk(transfer_ids: list) -> List[TransferRe
         transfer_ids,
     )
     return TransferResourceBulk.from_rows(rows)
+
+
+async def get_incoming_rows(faction_id: int, world_id: int) -> list:
+    return await db.fetch("""
+        SELECT r.name, tr.amount, t.arrival_time
+        FROM resource_transfers t
+        JOIN transfer_statuses s ON s.id = t.status_id
+        JOIN transfer_resources tr ON tr.transfer_id = t.id
+        JOIN resources r ON r.id = tr.resource_id
+        WHERE t.to_faction_id = $1 AND t.to_world_id = $2 AND s.name = 'in_transit'
+    """, faction_id, world_id)

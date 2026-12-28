@@ -77,7 +77,7 @@ class EventQueue:
         for c in constructions:
             due = await event_queue_repo.get_construction_completion_date(c['id'])
             if due:
-                await self.push(max(due, now), 'construction_complete', {'order_id': c['id'], 'fleet_id': c['fleet_id'], 'vehicle_id': c['vehicle_id'], 'quantity': c['quantity']})
+                await self.push(max(due, now), 'construction_complete', {'order_id': c['id'], 'fleet_id': c['fleet_id'], 'vehicle_id': c['vehicle_id'], 'quantity': c['quantity'], 'world_id': c['world_id']})
 
         for r in recruitments:
             due = await event_queue_repo.get_recruitment_completion_time(r['id'])

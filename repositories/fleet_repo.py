@@ -87,12 +87,19 @@ async def call_buy_vehicle(faction_id: int, world_id: int, fleet_id: int, vehicl
                            amount: int, factory_space: int, completion, costs_json: str) -> dict:
     async with db.get_connection() as conn:
         async with conn.transaction():
-            await _name_price(conn, {cost['name']: cost['amount'] for cost in json.loads(costs_json)})
-            return await conn.fetchrow(
-                "SELECT sp_buy_vehicle($1,$2,$3,$4,$5,$6,$7,$8::jsonb) as order_id",
-                faction_id, world_id, fleet_id, vehicle_id, amount, factory_space, completion,
-                costs_json
+            return await buy_vehicle_on(
+                conn, faction_id, world_id, fleet_id, vehicle_id, amount, factory_space, completion, costs_json
             )
+
+
+async def buy_vehicle_on(conn, faction_id: int, world_id: int, fleet_id: int, vehicle_id: int,
+                         amount: int, factory_space: int, completion, costs_json: str) -> dict:
+    await _name_price(conn, {cost['name']: cost['amount'] for cost in json.loads(costs_json)})
+    return await conn.fetchrow(
+        "SELECT sp_buy_vehicle($1,$2,$3,$4,$5,$6,$7,$8::jsonb) as order_id",
+        faction_id, world_id, fleet_id, vehicle_id, amount, factory_space, completion,
+        costs_json
+    )
 
 
 async def call_transfer_vehicle(from_fleet_id: int, to_fleet_id: int, vehicle_id: int, amount: int):

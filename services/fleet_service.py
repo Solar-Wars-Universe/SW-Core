@@ -18,6 +18,12 @@ logger = logging.getLogger(__name__)
 
 MOVABLE_STATUSES = ('idle', 'defence', 'patrol', 'blockading', 'ftl supply')
 DEBRIS_ID_PREFIX = 'id:'
+UNIT_TYPE_NAMES = {
+    'space': ('Space', 'Fleet'),
+    'ground': ('Ground', 'Army', 'Land'),
+    'air': ('Air', 'Air Force'),
+    'naval': ('Naval', 'Navy', 'Sea'),
+}
 
 
 async def create_fleet(faction_id: int, name: Optional[str], world_id: int) -> dict:
@@ -129,7 +135,8 @@ async def buy_vehicle(faction_id: int, world_id: int, fleet_id: int, vehicle_id:
             due = completion
         from services.event_queue import event_queue
         await event_queue.push(due, 'construction_complete', {
-            'order_id': order_id, 'fleet_id': fleet_id, 'vehicle_id': vehicle_id, 'quantity': amount
+            'order_id': order_id, 'fleet_id': fleet_id, 'vehicle_id': vehicle_id, 'quantity': amount,
+            'world_id': world_id
         })
         await spend_service.record_spend(faction_id, total_costs, spend_service.SPEND)
         return order_id
@@ -287,12 +294,15 @@ async def get_vehicle_cost_rows(vehicle_id: int) -> list:
 
 async def set_unit_type(unit_id: int, type_name: str):
     from database.static_cache import static_cache
-    type_id = static_cache.get_fleet_type_id(type_name)
+    names = UNIT_TYPE_NAMES.get(type_name.strip().lower(), (type_name,))
+    type_id = next((i for i in map(static_cache.get_fleet_type_id, names) if i), None)
+    for name in names:
+        if type_id:
+            break
+        type_row = await fleet_repo.get_fleet_type_row_by_name(name)
+        type_id = type_row['id'] if type_row else None
     if not type_id:
-        type_row = await fleet_repo.get_fleet_type_row_by_name(type_name)
-        if not type_row:
-            raise ValueError(f"Unit type '{type_name}' not found.")
-        type_id = type_row['id']
+        raise ValueError(f"Unit type '{type_name}' not found.")
     await fleet_repo.set_fleet_type(unit_id, type_id)
 
 
