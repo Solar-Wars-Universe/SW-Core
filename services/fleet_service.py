@@ -83,7 +83,8 @@ async def _notify_movement(origin, destination_id: int):
 
 async def add_vehicle_to_fleet(fleet_id: int, vehicle_id: int, amount: int):
     try:
-        await fleet_repo.call_add_vehicle_to_fleet(fleet_id, vehicle_id, amount)
+        costs = {cost['name']: cost['amount'] for cost in await get_vehicle_cost_rows(vehicle_id)}
+        await fleet_repo.call_add_vehicle_to_fleet(fleet_id, vehicle_id, amount, costs)
     except asyncpg.exceptions.RaiseError as e:
         raise ValueError(str(e)) from e
 
@@ -134,34 +135,6 @@ async def buy_vehicle(faction_id: int, world_id: int, fleet_id: int, vehicle_id:
         return order_id
     except asyncpg.exceptions.RaiseError as e:
         raise economy_error(e, total_costs) from e
-
-
-
-async def refit_vehicle(faction_id: int, fleet_id: int, vehicle_id: int, amount: int,
-                        world_id: int, factory_space: int, completion, cost_deltas: list) -> int:
-    import json
-    from datetime import timezone
-    try:
-        row = await fleet_repo.call_refit_vehicle(
-            faction_id, fleet_id, vehicle_id, amount, world_id, factory_space, completion,
-            json.dumps(cost_deltas)
-        )
-        order_id = row['order_id']
-        if hasattr(completion, 'tzinfo'):
-            due = completion if completion.tzinfo else completion.replace(tzinfo=timezone.utc)
-        else:
-            due = completion
-        from services.event_queue import event_queue
-        await event_queue.push(due, 'construction_complete', {
-            'order_id': order_id, 'fleet_id': fleet_id, 'vehicle_id': vehicle_id, 'quantity': amount
-        })
-        spend_costs = {c['name']: c['amount'] * amount for c in cost_deltas if c['amount'] * amount > 0}
-        refund_costs = {c['name']: -c['amount'] * amount for c in cost_deltas if c['amount'] * amount < 0}
-        await spend_service.record_spend(faction_id, spend_costs, spend_service.SPEND)
-        await spend_service.record_spend(faction_id, refund_costs, spend_service.REFUND)
-        return order_id
-    except asyncpg.exceptions.RaiseError as e:
-        raise ValueError(str(e)) from e
 
 
 async def transfer_vehicle(from_fleet_id: int, to_fleet_id: int, vehicle_id: int, amount: int):

@@ -3,6 +3,7 @@
 # via any medium, is strictly prohibited without explicit written
 # permission from the copyright holder. Contact: f4rsantos@gmail.com
 
+import json
 from typing import List, Optional
 from database.db_manager import db
 from dtos.fleet import Fleet, FleetListing
@@ -28,8 +29,16 @@ async def call_move_fleet(fleet_id: int, destination_id: int, moved_since, arriv
     await db.execute("SELECT sp_move_fleet($1, $2, $3, $4)", fleet_id, destination_id, moved_since, arrival_time)
 
 
-async def call_add_vehicle_to_fleet(fleet_id: int, vehicle_id: int, amount: int):
-    await db.execute("SELECT sp_add_vehicle_to_fleet($1, $2, $3)", fleet_id, vehicle_id, amount)
+async def _name_price(conn, unit_costs: dict) -> None:
+    """Tells the triggers in vehicle_prices.sql what the vehicles of this transaction cost."""
+    await conn.execute("SELECT set_config('sw.unit_costs', $1, true)", json.dumps(unit_costs))
+
+
+async def call_add_vehicle_to_fleet(fleet_id: int, vehicle_id: int, amount: int, unit_costs: dict):
+    async with db.get_connection() as conn:
+        async with conn.transaction():
+            await _name_price(conn, unit_costs)
+            await conn.execute("SELECT sp_add_vehicle_to_fleet($1, $2, $3)", fleet_id, vehicle_id, amount)
 
 
 async def call_refund_vehicle(fleet_id: int, vehicle_id: int, amount: int, refund_faction_id: int, refund_pct: float):
@@ -76,20 +85,14 @@ async def get_unit_vehicle_resource_totals_rows(unit_id: int):
 
 async def call_buy_vehicle(faction_id: int, world_id: int, fleet_id: int, vehicle_id: int,
                            amount: int, factory_space: int, completion, costs_json: str) -> dict:
-    return await db.fetchrow(
-        "SELECT sp_buy_vehicle($1,$2,$3,$4,$5,$6,$7,$8::jsonb) as order_id",
-        faction_id, world_id, fleet_id, vehicle_id, amount, factory_space, completion,
-        costs_json
-    )
-
-
-async def call_refit_vehicle(faction_id: int, fleet_id: int, vehicle_id: int, amount: int,
-                             world_id: int, factory_space: int, completion, cost_deltas_json: str) -> dict:
-    return await db.fetchrow(
-        "SELECT sp_refit_vehicle($1,$2,$3,$4,$5,$6,$7,$8::jsonb) as order_id",
-        faction_id, fleet_id, vehicle_id, amount, world_id, factory_space, completion,
-        cost_deltas_json
-    )
+    async with db.get_connection() as conn:
+        async with conn.transaction():
+            await _name_price(conn, {cost['name']: cost['amount'] for cost in json.loads(costs_json)})
+            return await conn.fetchrow(
+                "SELECT sp_buy_vehicle($1,$2,$3,$4,$5,$6,$7,$8::jsonb) as order_id",
+                faction_id, world_id, fleet_id, vehicle_id, amount, factory_space, completion,
+                costs_json
+            )
 
 
 async def call_transfer_vehicle(from_fleet_id: int, to_fleet_id: int, vehicle_id: int, amount: int):

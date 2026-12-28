@@ -172,6 +172,10 @@ async def insert_vehicle_copy(conn, owner_faction_id: int, original: dict, numbe
         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id
     """, owner_faction_id, original['type'], original['name'], original['designation'],
         original['vehicle_data'], number)
+    await conn.execute("""
+        INSERT INTO vehicle_costs (vehicle_id, resource_id, amount)
+        SELECT $1, resource_id, amount FROM vehicle_costs WHERE vehicle_id = $2
+    """, row['id'], original['id'])
     return row['id']
 
 

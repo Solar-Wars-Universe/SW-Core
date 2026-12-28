@@ -66,28 +66,19 @@ async def insert_vehicle_costs_conn(conn, vehicle_id: int, cost_rows: list) -> N
     )
 
 
-async def insert_vehicle_costs(vehicle_id: int, cost_rows: list) -> None:
-    if not cost_rows:
-        return
-    await db.executemany(
-        "INSERT INTO vehicle_costs (vehicle_id, resource_id, amount) VALUES ($1, $2, $3)",
-        cost_rows
-    )
-
-
-async def update_vehicle_row(designation: Optional[str], vehicle_data_array, vehicle_id: int) -> Vehicle:
+async def replace_vehicle(designation: Optional[str], vehicle_data_array, vehicle_id: int, cost_rows: list) -> Vehicle:
     query = """
         UPDATE vehicles
         SET designation = $1, vehicle_data = $2
         WHERE id = $3
         RETURNING id, faction_id, type, name, designation
     """
-    vehicle = await db.fetchrow(query, designation, vehicle_data_array, vehicle_id)
+    async with db.get_connection() as conn:
+        async with conn.transaction():
+            vehicle = await conn.fetchrow(query, designation, vehicle_data_array, vehicle_id)
+            await conn.execute("DELETE FROM vehicle_costs WHERE vehicle_id = $1", vehicle_id)
+            await insert_vehicle_costs_conn(conn, vehicle_id, cost_rows)
     return Vehicle.from_row(vehicle)
-
-
-async def delete_vehicle_costs(vehicle_id: int) -> None:
-    await db.execute("DELETE FROM vehicle_costs WHERE vehicle_id = $1", vehicle_id)
 
 
 async def recalc_fleet_cs_for_vehicle(vehicle_id: int) -> None:
