@@ -44,7 +44,8 @@ SOL_ORBITAL_DATA = {
     "Neptune": _body(30.05, 164.8, e=0.0086, incl=1.770, raan=131.784, argp=273.180),
     "Pluto":   _body(39.50, 248.0, e=0.2488, incl=17.160, raan=110.299, argp=113.770),
 
-    "Ceres":                _body(2.77, 4.6, e=0.0758, incl=10.59, raan=80.31, argp=73.6, m0=0.785),
+    # Ceres stands where a belt area D would be, and Vesta where an area 4 would: a quarter of the belt each.
+    "Ceres":                _body(2.77, 4.6, m0=0.785),
     "Asteroid Belt Area B": _body(2.77, 4.6, m0=2.356),
     "Asteroid Belt Area C": _body(2.77, 4.6, m0=3.927),
     "Asteroid Belt Area A": _body(2.77, 4.6, m0=5.497),
@@ -80,7 +81,7 @@ CORELLI_ORBITAL_DATA = {
     "Asteroid Belt Area 1": _body(2.10, 2.5, m0=0.785),
     "Asteroid Belt Area 2": _body(2.10, 2.5, m0=2.356),
     "Asteroid Belt Area 3": _body(2.10, 2.5, m0=3.927),
-    "Vesta": _body(2.10, 2.5, e=0.089, incl=7.14, raan=103.8, argp=151.2, m0=5.497),
+    "Vesta": _body(2.10, 2.5, m0=5.497),
 }
 
 SYSTEMS_DATA = {
