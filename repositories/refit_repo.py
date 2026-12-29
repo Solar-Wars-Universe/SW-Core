@@ -6,7 +6,7 @@
 import json
 from typing import List, Optional
 
-from database.db_manager import db
+from database.db_manager import FLEET_STOCK, NATION_STOCK, db, take_turn
 from dtos.refit import VehicleBatch
 
 UNKNOWN_PRICE = 'unknown'
@@ -56,6 +56,7 @@ async def get_replaced_prices(vehicle_id: int, limit: int = 5) -> List[dict]:
 async def order_refit(conn, faction_id: int, fleet_id: int, vehicle_id: int, amount: int, world_id: int,
                       factory_space: int, completion, cost_deltas: list, old_costs: Optional[dict], new_costs: dict) -> int:
     """`old_costs` picks the vehicles by the price on record; None takes those without one."""
+    await take_turn(conn, (NATION_STOCK, faction_id), (FLEET_STOCK, fleet_id))
     taken = UNKNOWN_PRICE if old_costs is None else json.dumps(old_costs)
     await conn.execute(
         "SELECT set_config('sw.refit_costs', $1, true), set_config('sw.unit_costs', $2, true)",

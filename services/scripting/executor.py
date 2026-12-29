@@ -130,6 +130,7 @@ class Executor:
     async def run_statement(self, stmt):
         t = type(stmt)
         try:
+            await self.ctx.tick_step()
             if t is AssignStmt:
                 await self.exec_assign(stmt)
             elif t is IfStmt:
@@ -187,6 +188,7 @@ class Executor:
         for _ in range(stmt.count):
             if self.ctx.result.aborted:
                 break
+            await self.ctx.tick_step()
             await self.run_statements(stmt.body)
 
     async def exec_switch(self, stmt: SwitchStmt):
@@ -381,6 +383,8 @@ class Executor:
                 faction_ref_val = (await self.eval_expr(cond.faction_ref)).value
                 faction = await self.sandbox.resolve_faction(str(faction_ref_val))
                 faction_id = faction.id
+                if not await self.sandbox.can_see(world["id"], faction_id):
+                    return False
                 fleet = await self.sandbox.resolve_fleet_for_faction(fleet_ref_val, faction_id)
                 fleet_ids = await self.sandbox.get_fleets_at_world_for_faction(world["id"], faction_id)
             else:
@@ -479,7 +483,7 @@ class Executor:
                     raise FALRuntimeError(
                         f"Line {node.line}: Only '+' (concatenation) is allowed on strings"
                     )
-                return FALValue.str_(str(left) + str(right))
+                return FALValue.str_(self.ctx.safe_text(str(left) + str(right)))
             if not isinstance(left, int) or not isinstance(right, int):
                 raise FALRuntimeError(
                     f"Line {node.line}: Arithmetic requires integers, got {type(left).__name__} and {type(right).__name__}"

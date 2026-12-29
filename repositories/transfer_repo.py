@@ -6,7 +6,7 @@
 import json
 from datetime import datetime
 from typing import Optional, List
-from database.db_manager import db
+from database.db_manager import NATION_STOCK, db
 from dtos.transfer import Transfer, TransferResource, TransferResourceBulk, PendingTransfer
 
 
@@ -31,7 +31,8 @@ async def call_add_resources(faction_id: int, world_id: Optional[int], resources
 
 async def call_upgrade_buildings(faction_id: int, world_id: int, building_id: int, amount: int,
                                  source_level: int, target_level: int, costs_json: str):
-    await db.execute(
+    await db.execute_in_turn(
+        [(NATION_STOCK, faction_id)],
         "SELECT sp_upgrade_buildings($1, $2, $3, $4, $5, $6, $7::jsonb)",
         faction_id, world_id, building_id, amount, source_level, target_level,
         costs_json

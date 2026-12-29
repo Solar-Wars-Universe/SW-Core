@@ -5,7 +5,7 @@
 
 import json
 from typing import List, Optional
-from database.db_manager import db
+from database.db_manager import FLEET_STOCK, NATION_STOCK, db, take_turn
 from dtos.fleet import Fleet, FleetListing
 
 
@@ -42,7 +42,8 @@ async def call_add_vehicle_to_fleet(fleet_id: int, vehicle_id: int, amount: int,
 
 
 async def call_refund_vehicle(fleet_id: int, vehicle_id: int, amount: int, refund_faction_id: int, refund_pct: float):
-    await db.execute(
+    await db.execute_in_turn(
+        [(FLEET_STOCK, fleet_id)],
         "SELECT sp_refund_vehicle($1, $2, $3, $4, $5)",
         fleet_id, vehicle_id, amount, refund_faction_id, refund_pct
     )
@@ -94,6 +95,7 @@ async def call_buy_vehicle(faction_id: int, world_id: int, fleet_id: int, vehicl
 
 async def buy_vehicle_on(conn, faction_id: int, world_id: int, fleet_id: int, vehicle_id: int,
                          amount: int, factory_space: int, completion, costs_json: str) -> dict:
+    await take_turn(conn, (NATION_STOCK, faction_id))
     await _name_price(conn, {cost['name']: cost['amount'] for cost in json.loads(costs_json)})
     return await conn.fetchrow(
         "SELECT sp_buy_vehicle($1,$2,$3,$4,$5,$6,$7,$8::jsonb) as order_id",
@@ -103,7 +105,8 @@ async def buy_vehicle_on(conn, faction_id: int, world_id: int, fleet_id: int, ve
 
 
 async def call_transfer_vehicle(from_fleet_id: int, to_fleet_id: int, vehicle_id: int, amount: int):
-    await db.execute(
+    await db.execute_in_turn(
+        [(FLEET_STOCK, from_fleet_id), (FLEET_STOCK, to_fleet_id)],
         "SELECT sp_transfer_vehicle($1, $2, $3, $4)",
         from_fleet_id, to_fleet_id, vehicle_id, amount
     )
