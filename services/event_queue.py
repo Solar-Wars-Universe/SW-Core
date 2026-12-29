@@ -12,9 +12,10 @@ from typing import Callable, Awaitable
 logger = logging.getLogger(__name__)
 
 LOOKAHEAD = timedelta(hours=2)
-ARRIVALS_RELOAD = timedelta(seconds=60)
+ORDERS_RELOAD = timedelta(seconds=60)
 
-DB_BACKED_EVENTS = {'transfer_arrival', 'construction_complete', 'recruitment_complete', 'fleet_arrival', 'income_cycle'}
+ORDER_EVENTS = {'transfer_arrival', 'construction_complete', 'recruitment_complete'}
+DB_BACKED_EVENTS = ORDER_EVENTS | {'fleet_arrival', 'income_cycle'}
 
 
 class EventQueue:
@@ -56,6 +57,14 @@ class EventQueue:
                 return
 
     async def load_window(self):
+        await self.load_orders()
+        await self.load_fleet_arrivals()
+        async with self._lock:
+            self._heap = [e for e in self._heap if e[2] != 'income_cycle']
+            heapq.heapify(self._heap)
+        await self.push_income_event()
+
+    async def load_orders(self):
         from repositories import event_queue_repo
 
         now = datetime.now(timezone.utc)
@@ -66,7 +75,7 @@ class EventQueue:
         recruitments = await event_queue_repo.get_due_recruitments(horizon)
 
         async with self._lock:
-            self._heap = [e for e in self._heap if e[2] not in DB_BACKED_EVENTS]
+            self._heap = [e for e in self._heap if e[2] not in ORDER_EVENTS]
             heapq.heapify(self._heap)
 
         for t in transfers:
@@ -83,9 +92,6 @@ class EventQueue:
             due = await event_queue_repo.get_recruitment_completion_time(r['id'])
             if due:
                 await self.push(max(due, now), 'recruitment_complete', {'recruitment_id': r['id'], 'fleet_id': r['fleet_id'], 'amount': r['amount']})
-
-        await self.load_fleet_arrivals()
-        await self.push_income_event()
 
     async def load_fleet_arrivals(self):
         from repositories import event_queue_repo
@@ -129,7 +135,7 @@ class EventQueue:
         self._running = True
         ok = await self._safe_load_window()
         next_reload = datetime.now(timezone.utc) + (LOOKAHEAD if ok else timedelta(seconds=60))
-        next_arrivals = datetime.now(timezone.utc) + ARRIVALS_RELOAD
+        next_orders = datetime.now(timezone.utc) + ORDERS_RELOAD
 
         while self._running:
             now = datetime.now(timezone.utc)
@@ -137,14 +143,15 @@ class EventQueue:
             if now >= next_reload:
                 ok = await self._safe_load_window()
                 next_reload = now + (LOOKAHEAD if ok else timedelta(seconds=60))
-                next_arrivals = now + ARRIVALS_RELOAD
-            elif now >= next_arrivals:
+                next_orders = now + ORDERS_RELOAD
+            elif now >= next_orders:
                 # Orders given on the website reach the bot only through the database.
-                next_arrivals = now + ARRIVALS_RELOAD
-                try:
-                    await self.load_fleet_arrivals()
-                except Exception:
-                    logger.exception("EventQueue: load_fleet_arrivals failed")
+                next_orders = now + ORDERS_RELOAD
+                for load in (self.load_orders, self.load_fleet_arrivals):
+                    try:
+                        await load()
+                    except Exception:
+                        logger.exception(f"EventQueue: {load.__name__} failed")
 
             due_item = None
             async with self._lock:
