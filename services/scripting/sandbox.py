@@ -19,6 +19,7 @@ from services.transfer_service import (
 )
 from repositories.econ_repo import get_global_resource_amount
 from services.fleet_service import (
+    MOVABLE_STATUSES,
     get_fleet,
     move_fleet,
     rename_fleet,
@@ -29,11 +30,23 @@ from services.fleet_service import (
     get_vehicle_cost_rows,
 )
 from services.vehicle_service import build_days
-from services.building_service import buy_building, get_building, get_building_by_name
+from services.building_service import (
+    buy_building,
+    calculate_upgrade_cost,
+    check_building_cap,
+    get_building,
+    get_building_base_costs,
+    get_building_by_name,
+    get_building_cap_info,
+)
 from services.transfer_service import upgrade_buildings
 from services.national_spirit_service import get_time_factor
 from services.recruit_service import create_recruitment, parse_irp_time
 from utils.faction_utils import get_faction_by_name
+
+MAX_BUILDING_LEVEL = 10
+# Journeys, battles, blockades and mothballing have ways of their own.
+SETTABLE_STATUSES = ('idle', 'defence', 'patrol', 'ftl supply')
 
 
 class FALSandbox:
@@ -263,14 +276,14 @@ class FALSandbox:
     ) -> str:
         if self._dry_run:
             return f"[dry-run] UPGRADE BUILDING {building_id} x{amount} at world {world_id} from level {from_level} to {to_level}"
-        import json
-        costs = {}
-        try:
-            await upgrade_buildings(
-                self._faction_id, world_id, building_id, amount, from_level, to_level, costs
-            )
-        except ValueError as e:
-            raise
+        if amount < 1:
+            raise ValueError("UPGRADE BUILDING amount must be at least 1")
+        if not 1 <= from_level < to_level <= MAX_BUILDING_LEVEL:
+            raise ValueError(f"UPGRADE BUILDING goes from a lower to a higher level, between 1 and {MAX_BUILDING_LEVEL}")
+        cap_info = await get_building_cap_info(self._faction_id, self._is_company)
+        check_building_cap(cap_info['building_count'], amount * (to_level - from_level), cap_info['building_cap'])
+        costs = calculate_upgrade_cost(await get_building_base_costs(building_id), building_id, amount, from_level, to_level)
+        await upgrade_buildings(self._faction_id, world_id, building_id, amount, from_level, to_level, costs)
         return f"Upgraded {amount}x building {building_id} from level {from_level} to {to_level}"
 
     async def do_move_fleet(
@@ -312,6 +325,11 @@ class FALSandbox:
         await rename_fleet(fleet_id, new_name)
         return f"Fleet {fleet_id} renamed to '{new_name}'"
 
+    async def can_see(self, world_id: int, faction_id: int) -> bool:
+        """Scripts know no more about others than their nation does."""
+        from services.intelligence_service import get_observed_worlds
+        return faction_id == self._faction_id or world_id in await get_observed_worlds(self._faction_id)
+
     async def do_fleet_status(self, fleet_id: int, status_name: str) -> str:
         fleet = await get_fleet(fleet_id)
         if not fleet or fleet.faction_id != self._faction_id:
@@ -320,6 +338,11 @@ class FALSandbox:
         if self._dry_run:
             return f"[dry-run] FLEET STATUS {fleet_id} → {status_name}"
 
+        if status_name.strip().lower() not in SETTABLE_STATUSES:
+            raise ValueError(f"A fleet can be set to {', '.join(SETTABLE_STATUSES)}")
+        current = (fleet.status_name or '').lower()
+        if current not in (*MOVABLE_STATUSES, 'mothballed'):
+            raise ValueError(f"A fleet that is {current} cannot change status")
         await set_fleet_status(fleet_id, status_name)
         return f"Fleet {fleet_id} status set to {status_name}"
 

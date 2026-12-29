@@ -230,10 +230,7 @@ async def _set_leader_allegiance(faction_id: int, faction_display_name: str, lea
         from repositories import allegiance_repo
         from services.user_service import set_user_allegiance
 
-        pending = await allegiance_repo.get_pending_request_for_user(leader_id)
-        if pending is not None:
-            await allegiance_repo.resolve_request(pending.id, "approved", leader_id)
-
+        await allegiance_repo.delete_requests_of_user(leader_id)
         await set_user_allegiance(leader_id, faction_display_name)
     except Exception:
         logger.warning(

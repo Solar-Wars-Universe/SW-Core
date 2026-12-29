@@ -9,7 +9,7 @@ from itertools import combinations
 from typing import Optional
 
 from database.static_cache import static_cache
-from repositories import treasury_repo
+from repositories import transfer_repo, treasury_repo
 from services import transfer_service
 from services.national_spirit_service import get_time_factor
 from services.travel_time_service import calculate_travel_time
@@ -63,35 +63,54 @@ def allocate_shipments(sources: list, missing: dict) -> list:
     return shipments
 
 
-async def plan_supply(faction_id: int, world: dict, costs: dict) -> Optional[dict]:
+async def survey_supply(faction_id: int, world: dict, costs: dict) -> dict:
     from repositories.econ_repo import get_global_resource_amount
 
     local_costs = {name: int(amount) for name, amount in costs.items() if name in TRANSPORTABLE_RESOURCES and amount > 0}
+    lacking = {}
     for name, amount in costs.items():
         if name in local_costs or amount <= 0:
             continue
         resource_id = static_cache.get_resource_id(name)
         if resource_id is None:
-            return None
-        if name in ('Population', 'Military'):
+            available = 0
+        elif name in ('Population', 'Military'):
             available = await treasury_repo.get_local_amount(faction_id, world['id'], resource_id) or 0
         else:
             available = await get_global_resource_amount(faction_id, resource_id) or 0
         if available < amount:
-            return None
+            lacking[name] = int(amount - available)
 
     names_by_id = {static_cache.get_resource_id(name): name for name in local_costs}
-    if not names_by_id:
-        return None
-    rows = await treasury_repo.get_local_amounts_for_resources(faction_id, list(names_by_id))
+    rows = await treasury_repo.get_local_amounts_for_resources(faction_id, list(names_by_id)) if names_by_id else []
     stocks = {}
     for row in rows:
         if row.amount and row.amount > 0:
             stocks.setdefault(row.world_id, {})[names_by_id[row.resource_id]] = int(row.amount)
 
     on_site = stocks.pop(world['id'], {})
-    missing = {name: amount - on_site.get(name, 0) for name, amount in local_costs.items() if amount > on_site.get(name, 0)}
-    if not missing:
+    short = {name: amount - on_site.get(name, 0) for name, amount in local_costs.items() if amount > on_site.get(name, 0)}
+
+    incoming = {}
+    arrival = None
+    if short:
+        for row in await transfer_repo.get_incoming_rows(faction_id, world['id']):
+            if row['name'] in short:
+                incoming[row['name']] = incoming.get(row['name'], 0) + int(row['amount'])
+                arrival = max(arrival or row['arrival_time'], row['arrival_time'])
+
+    missing = {name: amount - incoming.get(name, 0) for name, amount in short.items() if amount > incoming.get(name, 0)}
+    for name, amount in missing.items():
+        elsewhere = sum(stock.get(name, 0) for stock in stocks.values())
+        if elsewhere < amount:
+            lacking[name] = amount - elsewhere
+    return {'short': short, 'missing': missing, 'lacking': lacking, 'arrival': arrival, 'stocks': stocks}
+
+
+async def plan_supply(faction_id: int, world: dict, costs: dict, survey: Optional[dict] = None) -> Optional[dict]:
+    survey = survey or await survey_supply(faction_id, world, costs)
+    missing, stocks = survey['missing'], survey['stocks']
+    if survey['lacking'] or not missing:
         return None
 
     now = datetime.now(timezone.utc)
@@ -111,7 +130,7 @@ async def plan_supply(faction_id: int, world: dict, costs: dict) -> Optional[dic
     sources = choose_sources(candidates, missing)
     if not sources:
         return None
-    return {'missing': missing, 'shipments': allocate_shipments(sources, missing)}
+    return {'missing': missing, 'arrival': survey['arrival'], 'shipments': allocate_shipments(sources, missing)}
 
 
 async def send_supply(faction_id: int, world: dict, plan: dict) -> dict:

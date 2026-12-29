@@ -11,8 +11,6 @@ from repositories import vehicle_repo
 from dtos.vehicle import Vehicle
 from utils.vehicle_utils import get_next_vehicle_number, VEHICLE_NUMBER_LOCK
 
-_vehicle_def_cache: dict[int, dict] = {}
-
 
 def build_days(length: float) -> float:
     if length <= 20.0:
@@ -53,12 +51,10 @@ def _parse_vehicle_length(vehicle_data) -> float:
 
 
 async def get_vehicle_definition(vehicle_id: int) -> Optional[dict]:
-    if vehicle_id in _vehicle_def_cache:
-        return _vehicle_def_cache[vehicle_id]
     row, costs = await vehicle_repo.get_vehicle_row_and_costs(vehicle_id)
     if not row:
         return None
-    defn = {
+    return {
         'id': vehicle_id,
         'name': row.name,
         'designation': row.designation,
@@ -70,12 +66,6 @@ async def get_vehicle_definition(vehicle_id: int) -> Optional[dict]:
         'length': _parse_vehicle_length(row.vehicle_data),
         'costs': {c.name: c.amount for c in costs},
     }
-    _vehicle_def_cache[vehicle_id] = defn
-    return defn
-
-
-def invalidate_vehicle_definition(vehicle_id: int):
-    _vehicle_def_cache.pop(vehicle_id, None)
 
 
 async def get_vehicle_type_id(type_name: str) -> Optional[int]:
@@ -136,11 +126,6 @@ async def update_vehicle(
     import json
     vehicle_data_array = [json.dumps(vehicle_data)] if vehicle_data else None
 
-    vehicle = await vehicle_repo.update_vehicle_row(designation, vehicle_data_array, vehicle_id)
-
-    await vehicle_repo.delete_vehicle_costs(vehicle_id)
-    invalidate_vehicle_definition(vehicle_id)
-
     from database.static_cache import static_cache
     cost_rows = []
     for resource_name, amount in costs.items():
@@ -148,7 +133,7 @@ async def update_vehicle(
             res_id = static_cache.get_resource_id(resource_name)
             if res_id:
                 cost_rows.append((vehicle_id, res_id, amount))
-    await vehicle_repo.insert_vehicle_costs(vehicle_id, cost_rows)
+    vehicle = await vehicle_repo.replace_vehicle(designation, vehicle_data_array, vehicle_id, cost_rows)
 
     asyncio.create_task(_recalc_cs_for_vehicle(vehicle_id))
     return vehicle
@@ -173,12 +158,10 @@ async def rename_vehicle(vehicle_id: int, faction_id: int, new_name: Optional[st
         if existing:
             raise ValueError("A vehicle with that name already exists for this faction.")
     await vehicle_repo.update_vehicle_name_designation(new_name, designation, vehicle_id)
-    invalidate_vehicle_definition(vehicle_id)
 
 
 async def set_vehicle_type(vehicle_id: int, type_id: int):
     await vehicle_repo.update_vehicle_type(vehicle_id, type_id)
-    invalidate_vehicle_definition(vehicle_id)
 
 
 async def set_vehicle_number(vehicle_id: int, faction_id: int, new_number: int) -> dict:
@@ -190,9 +173,6 @@ async def set_vehicle_number(vehicle_id: int, faction_id: int, new_number: int) 
         raise ValueError(str(e)) from e
     if result is None:
         raise ValueError("Vehicle not found for that faction.")
-    invalidate_vehicle_definition(vehicle_id)
-    if result['swapped_vehicle_id'] is not None:
-        invalidate_vehicle_definition(result['swapped_vehicle_id'])
     return result
 
 
@@ -204,7 +184,6 @@ async def deregister_vehicle(vehicle_id: int):
     if construction_check and construction_check['total'] and construction_check['total'] > 0:
         raise ValueError(f"Cannot deregister vehicle. {construction_check['total']} units under construction.")
     await vehicle_repo.delete_vehicle(vehicle_id)
-    invalidate_vehicle_definition(vehicle_id)
 
 
 async def get_vehicle_details(vehicle_id: int) -> tuple[Optional[Vehicle], list, list]:

@@ -27,7 +27,7 @@ async def get_due_transfers(horizon: datetime) -> list[dict]:
 
 async def get_due_constructions(horizon: datetime) -> list[dict]:
     rows = await db.fetch(
-        "SELECT id, fleet_id, vehicle_id, quantity FROM vehicle_construction WHERE completion_date <= $1",
+        "SELECT id, fleet_id, vehicle_id, quantity, world_id FROM vehicle_construction WHERE completion_date <= $1",
         horizon
     )
     return [dict(r) for r in rows]

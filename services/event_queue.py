@@ -12,6 +12,7 @@ from typing import Callable, Awaitable
 logger = logging.getLogger(__name__)
 
 LOOKAHEAD = timedelta(hours=2)
+ARRIVALS_RELOAD = timedelta(seconds=60)
 
 DB_BACKED_EVENTS = {'transfer_arrival', 'construction_complete', 'recruitment_complete', 'fleet_arrival', 'income_cycle'}
 
@@ -56,7 +57,6 @@ class EventQueue:
 
     async def load_window(self):
         from repositories import event_queue_repo
-        from services.travel_time_service import resolve_arrival
 
         now = datetime.now(timezone.utc)
         horizon = now + LOOKAHEAD
@@ -64,7 +64,6 @@ class EventQueue:
         transfers = await event_queue_repo.get_due_transfers(horizon)
         constructions = await event_queue_repo.get_due_constructions(horizon)
         recruitments = await event_queue_repo.get_due_recruitments(horizon)
-        moving_fleets = await event_queue_repo.get_moving_fleets()
 
         async with self._lock:
             self._heap = [e for e in self._heap if e[2] not in DB_BACKED_EVENTS]
@@ -78,12 +77,27 @@ class EventQueue:
         for c in constructions:
             due = await event_queue_repo.get_construction_completion_date(c['id'])
             if due:
-                await self.push(max(due, now), 'construction_complete', {'order_id': c['id'], 'fleet_id': c['fleet_id'], 'vehicle_id': c['vehicle_id'], 'quantity': c['quantity']})
+                await self.push(max(due, now), 'construction_complete', {'order_id': c['id'], 'fleet_id': c['fleet_id'], 'vehicle_id': c['vehicle_id'], 'quantity': c['quantity'], 'world_id': c['world_id']})
 
         for r in recruitments:
             due = await event_queue_repo.get_recruitment_completion_time(r['id'])
             if due:
                 await self.push(max(due, now), 'recruitment_complete', {'recruitment_id': r['id'], 'fleet_id': r['fleet_id'], 'amount': r['amount']})
+
+        await self.load_fleet_arrivals()
+        await self.push_income_event()
+
+    async def load_fleet_arrivals(self):
+        from repositories import event_queue_repo
+        from services.travel_time_service import resolve_arrival
+
+        now = datetime.now(timezone.utc)
+        horizon = now + LOOKAHEAD
+        moving_fleets = await event_queue_repo.get_moving_fleets()
+
+        async with self._lock:
+            self._heap = [e for e in self._heap if e[2] != 'fleet_arrival']
+            heapq.heapify(self._heap)
 
         for fleet in moving_fleets:
             try:
@@ -95,8 +109,6 @@ class EventQueue:
                     await self.push(max(arrival, now), 'fleet_arrival', {'fleet_id': fleet['id'], 'to_world_id': fleet['moving_to']})
             except Exception:
                 logger.exception(f"EventQueue: failed to schedule arrival for fleet #{fleet['id']}")
-
-        await self.push_income_event()
 
     @property
     def is_running(self) -> bool:
@@ -117,6 +129,7 @@ class EventQueue:
         self._running = True
         ok = await self._safe_load_window()
         next_reload = datetime.now(timezone.utc) + (LOOKAHEAD if ok else timedelta(seconds=60))
+        next_arrivals = datetime.now(timezone.utc) + ARRIVALS_RELOAD
 
         while self._running:
             now = datetime.now(timezone.utc)
@@ -124,6 +137,14 @@ class EventQueue:
             if now >= next_reload:
                 ok = await self._safe_load_window()
                 next_reload = now + (LOOKAHEAD if ok else timedelta(seconds=60))
+                next_arrivals = now + ARRIVALS_RELOAD
+            elif now >= next_arrivals:
+                # Orders given on the website reach the bot only through the database.
+                next_arrivals = now + ARRIVALS_RELOAD
+                try:
+                    await self.load_fleet_arrivals()
+                except Exception:
+                    logger.exception("EventQueue: load_fleet_arrivals failed")
 
             due_item = None
             async with self._lock:

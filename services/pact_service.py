@@ -150,37 +150,15 @@ async def preview_intelligence_sharing_join(pact_id: int, joining_faction_id: in
     return {'new_cost_per_member': new_cost, 'at_risk_faction_ids': [r['faction_id'] for r in at_risk]}
 
 
-async def join_intelligence_sharing_pact(pact_id: int, faction_id: int, at_risk_faction_ids: List[int]) -> dict:
-    if await is_pact_member(pact_id, faction_id):
-        raise ValueError("Faction is already a member of this pact.")
-    await pact_repo.insert_pact_member(pact_id, faction_id)
-    removed = []
-    for at_risk_faction_id in at_risk_faction_ids:
-        if at_risk_faction_id == faction_id:
-            continue
-        if await is_pact_member(pact_id, at_risk_faction_id):
-            await pact_repo.delete_pact_member(pact_id, at_risk_faction_id)
-            removed.append(at_risk_faction_id)
-    member_count = await pact_repo.get_pact_member_count(pact_id)
-    return {'member_count': member_count, 'removed_faction_ids': removed}
-
-
-async def join_pact(pact_id: int, faction_id: int, pact_data) -> dict:
-    if pact_data.pact_type == INTELLIGENCE_SHARING_PACT_TYPE:
-        raise ValueError("Joining an Intelligence Sharing pact may push other members' influence income negative and requires confirmation.")
-    if await is_pact_member(pact_id, faction_id):
-        raise ValueError("Faction is already a member of this pact.")
-    total_hexes = await pact_repo.get_faction_total_hexes(pact_data.leader_id)
+async def require_affordable_member(leader_id: int, pact_type: str) -> None:
+    total_hexes = await pact_repo.get_faction_total_hexes(leader_id)
     raw_generation = max(2500 - 0.25 * total_hexes, 50)
-    pact_type_row = await pact_repo.get_pact_type_influence_cost(pact_data.pact_type)
+    pact_type_row = await pact_repo.get_pact_type_influence_cost(pact_type)
     pact_cost_per_member = pact_type_row['influence_cost'] if pact_type_row else 0
-    current_pact_costs = await calculate_influence_usage(pact_data.leader_id)
+    current_pact_costs = await calculate_influence_usage(leader_id)
     new_net_income = raw_generation - (current_pact_costs + pact_cost_per_member)
     if new_net_income < 0:
         raise ValueError(f"Pact leader's influence income would become {int(new_net_income):,} per week. The pact leader cannot afford additional members.")
-    await pact_repo.insert_pact_member(pact_id, faction_id)
-    member_count = await pact_repo.get_pact_member_count(pact_id)
-    return {'member_count': member_count}
 
 
 async def end_pact(pact_id: int, faction_id: int) -> dict:

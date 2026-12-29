@@ -4,12 +4,15 @@
 # permission from the copyright holder. Contact: f4rsantos@gmail.com
 
 from __future__ import annotations
+import asyncio
 import random
 from dataclasses import dataclass, field
 from typing import Literal, Union
 from .errors import FALRuntimeError
 
 MAX_ACTIONS = 200
+MAX_STEPS = 5000
+MAX_TEXT = 2000
 
 
 @dataclass
@@ -57,8 +60,22 @@ class RuntimeContext:
         self.dry_run = dry_run
         self.variables: dict[str, FALValue] = {}
         self.total_actions: int = 0
+        self.total_steps: int = 0
         self.result = ExecutionResult(dry_run=dry_run)
         self.rng = random.Random()
+
+    async def tick_step(self):
+        """Every statement and every turn of a loop counts, and the others on this server get their turn in between."""
+        self.total_steps += 1
+        if self.total_steps > MAX_STEPS:
+            raise FALRuntimeError(f"Step limit reached: {MAX_STEPS} statements per script run")
+        if self.total_steps % 100 == 0:
+            await asyncio.sleep(0)
+
+    def safe_text(self, value: str) -> str:
+        if len(value) > MAX_TEXT:
+            raise FALRuntimeError(f"Text is longer than {MAX_TEXT} characters")
+        return value
 
     def tick_action(self, description: str):
         self.total_actions += 1

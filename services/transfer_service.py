@@ -54,7 +54,7 @@ async def upgrade_buildings(
             json.dumps(costs)
         )
     except asyncpg.exceptions.RaiseError as e:
-        raise ValueError(str(e)) from e
+        raise economy_error(e, costs) from e
     await spend_service.record_spend(faction_id, costs, spend_service.SPEND)
 
 

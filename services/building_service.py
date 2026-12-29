@@ -56,6 +56,13 @@ def _calculate_building_cost(base_costs: dict, current_actual: int, amount: int,
     return total
 
 
+def price_building(base_costs: dict, building_id: int, level: int = 1, owned: int = 0, owned_mega: int = 0) -> dict:
+    """What the next building of this kind costs. 'owned' leaves out the starter buildings."""
+    if is_mega_factory(building_id):
+        return _calculate_mega_factory_cost(base_costs, owned_mega, 1, level)
+    return _calculate_building_cost(base_costs, owned, 1, level, building_id)
+
+
 def _calculate_refund(base_costs: dict, scaling_count: int, amount: int, level: int, week: bool, building_id: int) -> dict:
     refund_rate = 1.0 if week else 0.3
     scarcity_rate = 0.02

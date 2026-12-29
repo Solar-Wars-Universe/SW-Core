@@ -7,7 +7,7 @@ import json
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
 
-from database.db_manager import db
+from database.db_manager import NATION_STOCK, db
 from dtos.building import (
     Building,
     BuildingCostRow,
@@ -313,7 +313,8 @@ async def get_faction_building_stats(faction_id: int) -> FactionBuildingStats:
 
 
 async def buy_building(faction_id: int, world_id: int, building_id: int, amount: int, level: int, total_costs: dict) -> None:
-    await db.execute(
+    await db.execute_in_turn(
+        [(NATION_STOCK, faction_id)],
         "SELECT sp_buy_building($1, $2, $3, $4, $5, $6::jsonb)",
         faction_id,
         world_id,
@@ -325,7 +326,8 @@ async def buy_building(faction_id: int, world_id: int, building_id: int, amount:
 
 
 async def destroy_building(faction_id: int, world_id: int, building_id: int, amount: int, level: int) -> None:
-    await db.execute(
+    await db.execute_in_turn(
+        [(NATION_STOCK, faction_id)],
         "SELECT sp_destroy_building($1, $2, $3, $4, $5)",
         faction_id,
         world_id,
@@ -336,7 +338,8 @@ async def destroy_building(faction_id: int, world_id: int, building_id: int, amo
 
 
 async def refund_building(faction_id: int, world_id: int, building_id: int, amount: int, level: int, refunds: dict) -> None:
-    await db.execute(
+    await db.execute_in_turn(
+        [(NATION_STOCK, faction_id)],
         "SELECT sp_refund_building($1, $2, $3, $4, $5, $6::jsonb)",
         faction_id,
         world_id,

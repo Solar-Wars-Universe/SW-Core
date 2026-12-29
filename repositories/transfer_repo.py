@@ -6,7 +6,7 @@
 import json
 from datetime import datetime
 from typing import Optional, List
-from database.db_manager import db
+from database.db_manager import NATION_STOCK, db
 from dtos.transfer import Transfer, TransferResource, TransferResourceBulk, PendingTransfer
 
 
@@ -31,7 +31,8 @@ async def call_add_resources(faction_id: int, world_id: Optional[int], resources
 
 async def call_upgrade_buildings(faction_id: int, world_id: int, building_id: int, amount: int,
                                  source_level: int, target_level: int, costs_json: str):
-    await db.execute(
+    await db.execute_in_turn(
+        [(NATION_STOCK, faction_id)],
         "SELECT sp_upgrade_buildings($1, $2, $3, $4, $5, $6, $7::jsonb)",
         faction_id, world_id, building_id, amount, source_level, target_level,
         costs_json
@@ -202,7 +203,7 @@ async def get_local_resource_amount_row(world_id: int, faction_id: int, resource
 async def get_pending_transfers_rows(where_clause: str, params: list) -> List[PendingTransfer]:
     rows = await db.fetch(
         f"""
-        SELECT rt.id, ts.name as status, rt.arrival_time,
+        SELECT rt.id, ts.name as status, rt.arrival_time, rt.start_time,
                rt.from_faction_id, rt.to_faction_id, rt.from_world_id, rt.to_world_id,
                COALESCE(ff.formal_name, ff.name) as from_faction_name,
                COALESCE(tf.formal_name, tf.name) as to_faction_name,
@@ -244,3 +245,14 @@ async def get_transfer_resource_rows_bulk(transfer_ids: list) -> List[TransferRe
         transfer_ids,
     )
     return TransferResourceBulk.from_rows(rows)
+
+
+async def get_incoming_rows(faction_id: int, world_id: int) -> list:
+    return await db.fetch("""
+        SELECT r.name, tr.amount, t.arrival_time
+        FROM resource_transfers t
+        JOIN transfer_statuses s ON s.id = t.status_id
+        JOIN transfer_resources tr ON tr.transfer_id = t.id
+        JOIN resources r ON r.id = tr.resource_id
+        WHERE t.to_faction_id = $1 AND t.to_world_id = $2 AND s.name = 'in_transit'
+    """, faction_id, world_id)
