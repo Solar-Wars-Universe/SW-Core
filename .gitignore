@@ -5,5 +5,6 @@ __pycache__/
 
 database/*
 !database/db_manager.py
+!database/root_certificate.py
 !database/cache_manager.py
 !database/static_cache.py

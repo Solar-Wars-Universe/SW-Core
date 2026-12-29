@@ -31,9 +31,9 @@ class DatabaseManager:
         if not self.pool:
             import ssl
             import certifi
+            from database.root_certificate import SUPABASE_ROOT
             ssl_context = ssl.create_default_context(cafile=certifi.where())
-            ssl_context.check_hostname = False
-            ssl_context.verify_mode = ssl.CERT_NONE
+            ssl_context.load_verify_locations(cadata=SUPABASE_ROOT)
             self.pool = await asyncpg.create_pool(
                 self.database_url,
                 min_size=5,

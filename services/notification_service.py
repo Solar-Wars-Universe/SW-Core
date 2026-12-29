@@ -249,9 +249,19 @@ async def _deliver(user_id: int, settings: dict, embed: discord.Embed):
     channel = _bot.get_channel(channel_id)
     if channel is None:
         channel = await _bot.fetch_channel(channel_id)
-    if channel is None:
+    if channel is None or not await _may_write_in(channel, user_id):
         return
     await channel.send(content=f"<@{user_id}>", embed=embed)
+
+
+async def _may_write_in(channel, user_id: int) -> bool:
+    """The bot sees more channels than its users: nobody may make it write where they could not."""
+    guild = getattr(channel, "guild", None)
+    if guild is None:
+        return False
+    member = guild.get_member(user_id) or await guild.fetch_member(user_id)
+    allowed = channel.permissions_for(member)
+    return allowed.view_channel and allowed.send_messages
 
 
 async def send_web_notifications(limit: int) -> None:
