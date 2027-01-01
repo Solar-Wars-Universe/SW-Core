@@ -83,11 +83,10 @@ async def end_war(war_id: int, faction_id: int, winning_sides: list[str], losing
     if faction_id not in {p['faction_id'] for p in participants}:
         raise ValueError(f"Your faction is not a participant in war #{war_id}.")
     try:
-        annexed = await occupation_service.end_war(war_id, faction_id, {p['faction_id']: p['side'] for p in participants}, winning_sides)
+        await occupation_service.end_war(war_id, faction_id)
     except asyncpg.exceptions.RaiseError as e:
         raise ValueError(str(e)) from e
 
-    await occupation_service.announce(annexed)
     for p in participants:
         await revoke_war_spirits_if_not_at_war(p['faction_id'])
 
@@ -109,7 +108,6 @@ async def end_war(war_id: int, faction_id: int, winning_sides: list[str], losing
         'total_battles': total_battles_row['count'],
         'winning_sides': winning_sides,
         'losing_sides': losing_sides,
-        'annexed': annexed,
     }
 
 

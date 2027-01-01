@@ -26,6 +26,11 @@ HEX_SIZE = 25
 HEX_APOTHEM = math.sqrt(3) * HEX_SIZE / 2
 COL_WIDTH = HEX_SIZE * 1.5
 ROW_HEIGHT = HEX_APOTHEM * 2
+HIGHLIGHT_OUTLINE = (255, 255, 255, 255)
+HIGHLIGHT_ALPHA = 215
+HIGHLIGHT_MARGIN = 0.6
+HIGHLIGHT_MIN_SPAN = 700
+HIGHLIGHT_MAX_PIXELS = 1600
 GRID_OFFSET_X = HEX_SIZE / 2
 
 
@@ -88,6 +93,7 @@ def _parse_editor_overlay(raw: dict, defaults: Optional[dict] = None) -> dict:
         "hex_opacity": hex_opacity,
         "image_scale_x": float(image_scale_x),
         "image_scale_y": float(image_scale_y),
+        "orientation": overlay.get("orientation"),
     }
 
 
@@ -242,7 +248,8 @@ async def _fetch_background_bytes(background_url: str, world_name: Optional[str]
     return bg_resp.content
 
 
-async def render_world_overlay_image(background_url: str, overlay_raw, defaults: Optional[dict] = None, world_name: Optional[str] = None) -> bytes:
+async def render_world_overlay_image(background_url: str, overlay_raw, defaults: Optional[dict] = None, world_name: Optional[str] = None,
+                                     highlight: Optional[dict] = None) -> bytes:
     background_bytes = await _fetch_background_bytes(background_url, world_name)
 
     overlay_data = await _load_overlay_data(overlay_raw)
@@ -250,10 +257,49 @@ async def render_world_overlay_image(background_url: str, overlay_raw, defaults:
         raise ValueError("Overlay must be a JSON object (or URL returning one).")
 
     parsed = _parse_editor_overlay(overlay_data, defaults=defaults)
-    return await asyncio.to_thread(_render_overlay_sync, background_bytes, parsed)
+    if highlight and parsed["orientation"] == "pointy":
+        raise ValueError("Maps with pointy hexes cannot be highlighted.")
+    return await asyncio.to_thread(_render_overlay_sync, background_bytes, parsed, highlight)
 
 
-def _render_overlay_sync(background_bytes: bytes, parsed: dict) -> bytes:
+def _hex_rgb(color: Optional[str]) -> tuple[int, int, int]:
+    digits = (color or "").lstrip("#")
+    try:
+        return int(digits[0:2], 16), int(digits[2:4], 16), int(digits[4:6], 16)
+    except ValueError:
+        return 46, 204, 113
+
+
+def _draw_highlight(draw: ImageDraw.ImageDraw, cells: list, color: Optional[str]) -> None:
+    edges: dict[tuple, int] = {}
+    for q, r in cells:
+        points = _hex_points(*_hex_center(q, r))
+        draw.polygon(points, fill=(*_hex_rgb(color), HIGHLIGHT_ALPHA))
+        for i in range(6):
+            key = _edge_key(points[i], points[(i + 1) % 6])
+            edges[key] = edges.get(key, 0) + 1
+    for (p1, p2), uses in edges.items():
+        if uses == 1:
+            draw.line([p1, p2], fill=HIGHLIGHT_OUTLINE, width=5)
+
+
+def _crop_range(low: float, high: float, limit: int) -> tuple[int, int]:
+    span = min(limit, max(HIGHLIGHT_MIN_SPAN, (high - low) * (1 + 2 * HIGHLIGHT_MARGIN)))
+    start = min(max(0, (low + high - span) / 2), limit - span)
+    first, size = int(start), int(math.ceil(span))
+    return first, min(limit, first + size)
+
+
+def _crop_to_cells(image: Image.Image, cells: list) -> Image.Image:
+    centers = [_hex_center(q, r) for q, r in cells]
+    left, right = _crop_range(min(x for x, _ in centers) - HEX_SIZE, max(x for x, _ in centers) + HEX_SIZE, image.width)
+    top, bottom = _crop_range(min(y for _, y in centers) - HEX_SIZE, max(y for _, y in centers) + HEX_SIZE, image.height)
+    cropped = image.crop((left, top, right, bottom))
+    cropped.thumbnail((HIGHLIGHT_MAX_PIXELS, HIGHLIGHT_MAX_PIXELS), Image.Resampling.LANCZOS)
+    return cropped
+
+
+def _render_overlay_sync(background_bytes: bytes, parsed: dict, highlight: Optional[dict] = None) -> bytes:
     original_bg = Image.open(io.BytesIO(background_bytes)).convert("RGBA")
 
     width = int(parsed.get("width", 0))
@@ -266,7 +312,10 @@ def _render_overlay_sync(background_bytes: bytes, parsed: dict) -> bytes:
         isinstance(col, list) and any(cell is not None for cell in col)
         for col in hexes
     )
-    if not has_claimed_hexes:
+    cells = [(q, r) for q, r in (highlight or {}).get("cells", []) if 0 <= q < width and 0 <= r < height]
+    if highlight and not cells:
+        raise ValueError("None of the marked hexes are on this map.")
+    if not has_claimed_hexes and not cells:
         output = io.BytesIO()
         original_bg.save(output, format="PNG")
         return output.getvalue()
@@ -336,7 +385,12 @@ def _render_overlay_sync(background_bytes: bytes, parsed: dict) -> bytes:
     for p1, p2 in unique_edges:
         draw.line([p1, p2], fill=stroke_rgba, width=2)
 
+    if cells:
+        _draw_highlight(draw, cells, highlight.get("color"))
+
     base = Image.alpha_composite(base, overlay_layer)
+    if cells:
+        base = _crop_to_cells(base, cells)
 
     output = io.BytesIO()
     base.save(output, format="PNG")

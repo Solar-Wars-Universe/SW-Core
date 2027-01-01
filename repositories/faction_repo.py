@@ -238,6 +238,14 @@ async def merge_territories(territories: list, to_faction_id: int) -> None:
     """, [(t['world_id'], to_faction_id, t['territory']) for t in territories])
 
 
+async def move_pending_land_claims(from_faction_id: int, to_faction_id: int) -> None:
+    await db.execute("UPDATE pending_land_claims SET faction_id = $2 WHERE faction_id = $1", from_faction_id, to_faction_id)
+    await db.execute("UPDATE pending_land_claims SET from_faction_id = $2 WHERE from_faction_id = $1", from_faction_id, to_faction_id)
+    await db.execute("DELETE FROM pending_land_claims WHERE faction_id = from_faction_id")
+    await db.execute("UPDATE land_map_paints SET faction_id = $2 WHERE faction_id = $1", from_faction_id, to_faction_id)
+    await db.execute("UPDATE land_map_paints SET from_faction_id = $2 WHERE from_faction_id = $1", from_faction_id, to_faction_id)
+
+
 async def delete_faction_territories(faction_id: int) -> None:
     await db.execute("DELETE FROM world_factions WHERE faction_id = $1", faction_id)
 
@@ -320,10 +328,10 @@ async def get_world_hex_count(conn, world_id: int) -> Optional[int]:
 
 
 async def get_world_claimed_territory(conn, world_id: int) -> int:
-    row = await conn.fetchrow(
-        "SELECT COALESCE(SUM(territory), 0) as claimed FROM world_factions WHERE world_id = $1",
-        world_id
-    )
+    row = await conn.fetchrow("""
+        SELECT COALESCE((SELECT SUM(territory) FROM world_factions WHERE world_id = $1), 0)
+             + COALESCE((SELECT SUM(hexes) FROM pending_land_claims WHERE world_id = $1 AND from_faction_id IS NULL), 0) as claimed
+    """, world_id)
     return row['claimed'] if row else 0
 
 
