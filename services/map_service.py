@@ -118,7 +118,7 @@ async def modify_world(world_id: int, world_data: dict, hex_count: Optional[int]
     await static_cache.load()
 
 
-async def claim_hex(faction_id: int, world_id: int, world_name: str, max_hexes: int, hexes: int) -> dict:
+async def price_claim(faction_id: int, world_id: int, world_name: str, max_hexes: int, hexes: int) -> dict:
     current_territory = await map_repo.get_world_faction_territory(world_id, faction_id)
     has_presence = current_territory and current_territory['territory'] > 0
     if not has_presence:
@@ -157,12 +157,21 @@ async def claim_hex(faction_id: int, world_id: int, world_name: str, max_hexes: 
                 f"Assign FTL-capable ships to a fleet in FTL supply status."
             )
 
+    held = current_territory['territory'] if current_territory else 0
+    return {'influence_cost': influence_cost, 'held': held, 'off_capital_system': off_capital_system}
+
+
+async def claim_hex(faction_id: int, world_id: int, world_name: str, max_hexes: int, hexes: int) -> dict:
+    price = await price_claim(faction_id, world_id, world_name, max_hexes, hexes)
+    influence_cost = price['influence_cost']
     influence_res = await map_repo.get_influence_resource()
     if influence_res:
         await map_repo.deduct_faction_influence(faction_id, influence_res['id'], influence_cost)
     await map_repo.claim_territory(world_id, faction_id, hexes)
-    new_total = (current_territory['territory'] if current_territory else 0) + hexes
-    return {'influence_cost': influence_cost, 'new_total': new_total, 'off_capital_system': off_capital_system}
+    return {
+        'influence_cost': influence_cost, 'new_total': price['held'] + hexes,
+        'off_capital_system': price['off_capital_system'],
+    }
 
 
 async def unclaim_hex(faction_id: int, world_id: int, world_name: str, hexes: int) -> dict:
@@ -172,6 +181,9 @@ async def unclaim_hex(faction_id: int, world_id: int, world_name: str, hexes: in
     current_hexes = territory_data['territory']
     if hexes > current_hexes:
         raise ValueError(f"Cannot unclaim {hexes} hex(es). Only have {current_hexes} claimed.")
+    being_conquered = await map_repo.sum_land_being_conquered(faction_id, world_id)
+    if being_conquered and hexes > current_hexes - being_conquered:
+        raise ValueError(f"Cannot unclaim {hexes} hex(es). {being_conquered} hex(es) here are being conquered.")
     buildings_data = await map_repo.sum_faction_buildings_at_world(faction_id, world_id)
     total_buildings = buildings_data['total'] or 0
     remaining_hexes = current_hexes - hexes

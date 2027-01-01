@@ -204,6 +204,7 @@ async def merge_aux(from_faction_id: int, to_faction_id: int) -> dict:
     if not territories:
         raise ValueError("Source faction has no territories to transfer.")
     await faction_repo.merge_territories(territories, to_faction_id)
+    await faction_repo.move_pending_land_claims(from_faction_id, to_faction_id)
     await faction_repo.delete_faction_territories(from_faction_id)
     await faction_repo.delete_faction(from_faction_id)
     cache_manager.invalidate_faction(from_faction_id)

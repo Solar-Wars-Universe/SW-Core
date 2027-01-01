@@ -28,10 +28,13 @@ async def count_off_capital_system_hexes(faction_id: int, capital_system_id: int
             UNION ALL
             SELECT w.id FROM worlds w INNER JOIN capital_system cs ON w.orbit_of = cs.id
         )
-        SELECT COALESCE(SUM(wf.territory), 0) as total
-        FROM world_factions wf
-        WHERE wf.faction_id = $1 AND wf.territory > 0
-          AND wf.world_id NOT IN (SELECT id FROM capital_system)
+        SELECT COALESCE(SUM(held.hexes), 0) as total
+        FROM (
+            SELECT world_id, territory as hexes FROM world_factions WHERE faction_id = $1 AND territory > 0
+            UNION ALL
+            SELECT world_id, hexes FROM pending_land_claims WHERE faction_id = $1 AND from_faction_id IS NULL
+        ) held
+        WHERE held.world_id NOT IN (SELECT id FROM capital_system)
     """, faction_id, capital_system_id)
     return dict(row) if row else None
 
@@ -115,7 +118,10 @@ async def update_world_name(world_id: int, new_name: str):
 
 
 async def sum_claimed_territory(world_id: int) -> Optional[dict]:
-    row = await db.fetchrow("SELECT COALESCE(SUM(territory), 0) as claimed FROM world_factions WHERE world_id = $1", world_id)
+    row = await db.fetchrow("""
+        SELECT COALESCE((SELECT SUM(territory) FROM world_factions WHERE world_id = $1), 0)
+             + COALESCE((SELECT SUM(hexes) FROM pending_land_claims WHERE world_id = $1 AND from_faction_id IS NULL), 0) as claimed
+    """, world_id)
     return dict(row) if row else None
 
 
@@ -178,6 +184,12 @@ async def get_world_faction_territory_row(world_id: int, faction_id: int) -> Opt
 async def sum_faction_buildings_at_world(faction_id: int, world_id: int) -> Optional[dict]:
     row = await db.fetchrow("SELECT COALESCE(SUM(amount), 0) as total FROM faction_world_buildings WHERE faction_id = $1 AND world_id = $2", faction_id, world_id)
     return dict(row) if row else None
+
+
+async def sum_land_being_conquered(faction_id: int, world_id: int) -> int:
+    return await db.fetchval(
+        "SELECT COALESCE(SUM(hexes), 0) FROM pending_land_claims WHERE from_faction_id = $1 AND world_id = $2", faction_id, world_id
+    ) or 0
 
 
 async def delete_world_faction(world_id: int, faction_id: int):
